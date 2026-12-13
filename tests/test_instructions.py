@@ -58,6 +58,19 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(self.protocol["objective"]["target"], policy.TARGET)
         self.assertEqual(self.protocol["board_schema"], board.SCHEMA)
 
+    def test_protocol_is_pinned_privately_on_new_journals_only(self):
+        with TemporaryDirectory() as tmp, journal.journal(Path(tmp)) as db:
+            shared = Path(tmp) / "board"
+            shared.mkdir()
+            run = journal.start(db, shared)
+            self.assertEqual(run["board"]["protocol"], self.protocol["protocol"])
+            self.assertEqual(journal.status(db)["protocol"], self.protocol["protocol"])
+            original = dict(run["board"])
+            del original["protocol"]
+            db.execute("UPDATE runs SET snapshot=?", (board.encode(original),))
+            self.assertIsNone(journal.status(db)["protocol"])
+            self.assertNotIn("protocol", board.aggregate([]))
+
     def test_event_and_trade_vocabulary_matches_policy(self):
         observation = self.protocol["inputs"]["observation"]
         events = observation["event"]["kinds"]

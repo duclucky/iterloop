@@ -398,6 +398,9 @@ class StudyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     journal.attempt(db, step["pending"], STAFF["hire"]["intent"])
                 journal.attempt(db, step["pending"], STAFF["no_hire"]["intent"])
+                for changed in (dict(cash=state["cash"] - 1), dict(stock=state["stock"] + 1)):
+                    with self.assertRaises(ValueError):
+                        journal.confirm(db, step["pending"], dict(STAFF["no_hire"]["result"], **changed))
                 journal.confirm(db, step["pending"], STAFF["no_hire"]["result"])
                 self.act(db, dict(COUNTER["before"], day=120), dict(action="accept"),
                          dict(COUNTER["settlement"], cash=35400))

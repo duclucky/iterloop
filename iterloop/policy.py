@@ -194,6 +194,7 @@ def bundle_choice(state, floor=0):
         for value in offer.values():
             integer(value, 1)
         price, mark, quantity = offer["quote"], offer["reference"], offer["quantity"]
+        require(mark >= quantity, "expected at least one cent of reference per card")
         if kind == "wholesale":
             require(code != "best_two" or quantity == 2, "expected exactly two cards")
             if price <= state["cash"] - floor:
@@ -203,8 +204,10 @@ def bundle_choice(state, floor=0):
             edges[code] = price - mark
     whole, subset, _ = CHOICES[kind]
     if whole in offers and subset in offers:
-        require(offers[whole]["quantity"] >= offers[subset]["quantity"],
-                "subset larger than complete bundle")
+        extra = offers[whole]["quantity"] - offers[subset]["quantity"]
+        difference = offers[whole]["reference"] - offers[subset]["reference"]
+        require(extra >= 0 and (difference >= extra if extra else difference == 0),
+                "subset quantity or reference conflicts with the complete bundle")
     # Never break a positive tie by JSON key order.
     best = max(edges.values())
     winners = [code for code, edge in edges.items() if edge == best]
@@ -554,7 +557,7 @@ def verify(state, decision, result):
         fee = state["traffic"]["fee"] if choice == "buyers" else 0
         require(result["stock"] == state["stock"] and result["cash"] == state["cash"] - fee,
                 "staff cash or stock mismatch; stop and reconcile")
-    if action == "pass" or outcome == "walked":
+    if action in ("pass", "haggle"):
         require((result["cash"], result["stock"]) == (state["cash"], state["stock"]),
                 "unexpected movement without a trade; reconcile or stop")
     if state["kind"] in BUNDLES:

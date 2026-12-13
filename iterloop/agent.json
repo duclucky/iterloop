@@ -1,5 +1,5 @@
 {
-  "protocol": "iterloop-agent-v13",
+  "protocol": "iterloop-agent-v14",
   "language": "en",
   "board_schema": "ranked-normal-v4",
   "role": "You are a shop operator and evidence recorder. Read the ordinary visible interface, consult the pinned adviser, verify every outcome and learn only between runs. The CLI cannot see the screen, grant permission or play for you.",
@@ -183,10 +183,10 @@
       },
       "status": {
         "command": "status",
-        "do": "Check journal ownership, the corresponding visible session and remaining scope before continuing. For active journals older than v4 use original formats only: no customer_type, wholesale, full_set, delayed or receipt.",
+        "do": "Check journal ownership, the corresponding visible session and remaining scope before continuing. For active runs check status.protocol against this protocol. If missing or different, stop and use the original pinned release.",
         "next": [
           {
-            "when": "Active run cannot be matched to this operator and session, or risk_trial is buyers-v1 (read-only in v13; keep the original v11 client)",
+            "when": "Active run cannot be matched to this operator and session and protocol, or risk_trial is buyers-v1 (read-only; keep the original v11 client)",
             "to": "stop"
           },
           {
@@ -343,14 +343,14 @@
         ]
       },
       "close": {
-        "do": "Verify the final normal ranked ledger for this RUN, reconcile totals and confirm no step is pending. Check status.awaiting_receipts and status.unverified_steps. Any unresolved receipt or gap makes the run partial. Never invent a settlement. Record losses as well as wins.",
+        "do": "Verify the final normal ranked ledger for this RUN, reconcile totals and confirm no step is pending. Check status.awaiting_receipts, status.unverified_steps and status.unresolved_counters. The latter lists improved or retained step numbers without a confirmed, marked, linked follow-up. Any nonempty list makes the run partial. Never invent a settlement. Record losses as well as wins.",
         "next": [
           {
-            "when": "Ledger verified, not a risk trial, no gaps or outstanding receipts and all decisions logged continuously from witnessed opening",
+            "when": "Ledger verified, not a risk trial, no gaps, unresolved counters or outstanding receipts and all decisions logged continuously from witnessed opening",
             "to": "finish_complete"
           },
           {
-            "when": "Ledger verified but risk_trial is set, coverage incomplete or uncertain, unverified_steps nonempty or receipts outstanding",
+            "when": "Ledger verified but risk_trial is set, coverage incomplete or uncertain, unverified_steps or unresolved_counters nonempty or receipts outstanding",
             "to": "finish"
           },
           {
@@ -445,7 +445,7 @@
           "hold_value": "Optional nonnegative cents. Only a directly evidenced net value of retaining this card comparable to this net bid, under explicit applicable terms. Not inventory current value, reference, last quote, aggregate held, acquisition price or a ratio inferred from net worth. Omit without direct evidence.",
           "free_counter": "Set true only when the enabled counter is clearly free, nonbinding and leads to a separate decision or walk. Omit if uncertain. Never count a better quote as a sale."
         },
-        "counter_token": "Only on advise for the immediate same-card decision after a marked improved or retained counter, mandatory then for reserve-v4, buyers-v2 or entry-v1. Use confirm.counter_token or status.awaiting_counter. This attests the visible same card, not inferred from balances. Require unchanged day, side, reference, stock, cash and displayed post-counter profit, enabled accept and pass only, Haggle gone. Read the actual new net quote (strictly better for improved, identical for retained). Never identify a card or customer in the journal. If uncertain stop; never insert a link retroactively. Mark and confirm the separate Accept or Pass using its own NEW pending token.",
+        "counter_token": "Only on advise for the immediate same-card decision after a marked improved or retained counter, mandatory then in every mode, including ordinary runs. Use confirm.counter_token or status.awaiting_counter. This attests the visible same card, not inferred from balances. Require unchanged day, side, reference, stock, cash and displayed post-counter profit, enabled accept and pass only, Haggle gone. Read the actual new net quote (strictly better for improved, identical for retained). Never identify a card or customer in the journal. If uncertain stop; never insert a link retroactively. Mark and confirm the separate Accept or Pass using its own NEW pending token.",
         "customer_types": ["student", "collector", "old_collector", "dealer", "unknown"],
         "customer_type": "For buy and sell only. Map an explicitly visible category such as old collector to old_collector. Use unknown or omit for any other label. Never infer from a name, appearance or behavior. negotiations shows prior counters for this side and category, not a new policy.",
         "additional_required": [
@@ -486,7 +486,7 @@
           "only_if_explicit": "Omit unknowns. fake_loss = entire net loss on a fake unchecked purchase. failure_cost = total loss on a failed check. success_cost = total cost of the checked purchase including any fee, counted once. commits = boolean whether passing commits to purchase. Never assume a fake is worthless, a check fails for just the fee or the fee adds to real_price.",
           "review": "List all feasible alternatives consistently including pass (No deal). Exclude any path whose known cost or loss already exceeds the spend limit. Only count purchase prices against the check budget if passing explicitly commits to purchase. For remaining paths, missing relevant losses, uncertain commitment, optional purchase after passing, unclear terms or a positive tie: manual review. Without full understanding do not take the risk. A cash decrease proves neither authenticity nor a successful check."
         },
-        "offers": "Only for wholesale and full_set. Supply feasible including the no-trade code and all executable choices. Key offers by each feasible trade code, excluding no-trade. Normally each value requires positive integer quote (net total), reference (total for exactly those cards), quantity (explicit card count). Use pool_references below only for the bounded exception. Otherwise omit offers when any total or quantity is unclear; never fabricate from percentages. Confirm actual cash and stock changes against the selected totals.",
+        "offers": "Only for wholesale and full_set. Supply feasible including the no-trade code and all executable choices. Key offers by each feasible trade code, excluding no-trade. Normally each value requires positive integer quote (net total), reference (total for exactly those cards), quantity (explicit card count). Allow at least one cent of reference per card, including every additional card in the complete bundle. Equal quantities must have equal references; payouts may differ. Use pool_references below only for the bounded exception. Otherwise omit offers when any total or quantity is unclear; never fabricate from percentages. Confirm actual cash and stock changes against the selected totals.",
         "set_menu": {
           "scope": "full_set only. Instead of offers, pass set_menu with feasible listing every enabled sale plus keep. No price for Keep them. If only keep is enabled use offers: {} instead.",
           "references": "Complete visible list of individual references in positive integer cents for the offered set only. Include each unit once, including repeats. Sell them all need not print a count or aggregate reference: use list length and sum, never total stock.",
@@ -766,7 +766,7 @@
       "fields": "partial_runs counts contributing ledgers; verified_steps sums by_kind.*.seen. Inspect immediate profit delta in cents, confirmed event choices, negotiation outcomes by side and customer type, and delayed vs received auction counts. Net includes only linked receipts. No receipt means unknown proceeds, not zero.",
       "use": "Diagnose recording or advice problems and design offline checks only. Missing data may be selective. Never treat these counts, immediate changes or all-ledger hits as policy validation. Do not use them for live advice, rule discovery, trial assignment or promotion. With no eligible runs there is no validation."
     },
-    "eligibility": "Only followed, attested runs with no gaps or outstanding receipts, first step opening on day 0 or 1 and verified trade decisions in days 0–630 and 631–1260 qualify. A gap adds no choice, effect or trial exposure and forces partial coverage even with --all-decisions. Event menus do not count as trades. Partial, legacy and deviation records cannot promote a policy.",
+    "eligibility": "Only followed, attested runs with no gaps, unresolved counters or outstanding receipts, first step opening on day 0 or 1 and verified trade decisions in days 0–630 and 631–1260 qualify. A gap adds no choice, effect or trial exposure and forces partial coverage even with --all-decisions. Event menus do not count as trades. Partial, legacy and deviation records cannot promote a policy.",
     "assignment": "null: parent only. control: unchanged parent. candidate: one pinned change. A shadow action or seed association is not an outcome.",
     "evaluation": "Separate discovery from testing. A proposed rule needs independent eligible tagged results from both arms, enough exposure and control contrast in both ID halves, then hit-rate, downside and upper-tail checks. collect is inconclusive, promoted increases assignment, rejected stops new assignments. None proves future profit.",
     "improvement": "Between runs, distinguish a recording or UI mismatch from a strategy loss. Reproduce defects with synthetic data, add an offline regression test and verify the fix before use. Never rewrite history. Change schema or policy versions and isolate boards if meanings change."
