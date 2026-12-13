@@ -165,6 +165,16 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(result["hits"], 1)
         self.assertEqual(result["arms"][BASE]["runs"], 39)
 
+    def test_sparse_split_does_not_override_failed_hit_rate_guard(self):
+        rows = cohort()
+        rows[0]["profit"] = TARGET
+        for r in rows[40::2]:
+            r["contexts"]["buy"].update(triggers=0, retained=0)
+        snapshot = board.aggregate(rows)
+        with patch("iterloop.board.secrets.randbelow", return_value=1) as draw:
+            self.assertEqual(board.assign(snapshot), BASE)
+            draw.assert_called_once_with(5)
+
     def test_no_extra_fields_untrusted_sources_or_invalid_counts(self):
         for changes in ({"schema": "guest"}, {"schema": "simulation"}, {"schema": "hidden"},
                         {"schema": "incomplete"}, {"name": "extra"}, {"run": "../"},
