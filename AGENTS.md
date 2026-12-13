@@ -52,7 +52,8 @@ Only after a fresh explicit request to play, and if permitted by the organizer:
    `status`. Neither pending nor a missing marker means unclicked. Never
    replay, refresh, pass instead or invent a result. Follow the
    [recovery procedure](README.md#recovering-a-pending-decision). Leave
-   uncertain records pending. Never omit losses to improve the table.
+   uncertain records pending. A refusal needs matching visible history
+   or explicit feedback; unchanged cash is not proof. Never omit losses.
 5. Record only the confirmed final ledger. Use `--all-decisions` only with
    uninterrupted coverage from the opening through closing; otherwise keep
    the result partial. Stop after the authorized scope. A new

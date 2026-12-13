@@ -534,6 +534,15 @@
       "check": "Trade: one enabled action from the observation. Event: review plus the actual intended choice code. No outcome or post-action totals. Mandatory before acting under this protocol. Earlier unmarked steps may only be reconciled, never replayed."
     },
     "result": {
+      "decline_evidence": {
+        "require_one": [
+          "Visible history uniquely matching this step explicitly records the refusal.",
+          "Explicit visible feedback confirms this exact offer was declined."
+        ],
+        "insufficient": ["unchanged cash or stock", "same day or offer", "offer disappeared", "input attempted"],
+        "if_missing": "Freeze input, leave pending and stop. Never repeat the decline or use a different control.",
+        "if_verified": "Use actual displayed totals. A trade refusal is pass/passed with no cash or stock movement. For an event use review/verified with its actual choice code such as decline, keep or hold. Never substitute an event for a trade."
+      },
       "delayed": "Optional only for a verified auction consignment awaiting a future receipt. Add delayed: true, keep immediate post-action totals unchanged if appropriate, save the returned receipt_token privately. Do not set on hold or immediate settlement.",
       "required": [
         "action",
@@ -585,6 +594,19 @@
   },
   "synthetic_only": {
     "warning": "Never enter these examples in a real journal.",
+    "uncertain_decline": {
+      "before": {"day": 81, "cash": 9400, "stock": 3, "profit": -30, "kind": "wholesale", "feasible": ["decline"], "offers": {}},
+      "intent": {"action": "review", "choice": "decline"},
+      "visible_after_one_input": {"same_offer": true, "day": 81, "cash": 9400, "stock": 3, "profit": -30, "matched_history": false, "explicit_feedback": false},
+      "unresolved_path": ["advise", "attempt", "act", "reconcile", "stop"],
+      "pending": true,
+      "additional_ui_inputs": 0,
+      "if_later_independently_verified": {
+        "evidence": "Visible history now explicitly records declining this exact bundle; the immediate displayed totals are verified.",
+        "result": {"action": "review", "choice": "decline", "outcome": "verified", "cash": 9400, "stock": 3, "profit": -30},
+        "path": ["status", "reconcile", "confirm"]
+      }
+    },
     "uncertain_purchase": {
       "before": {"day": 60, "cash": 20000, "stock": 4, "profit": 120, "kind": "buy", "quote": 3000, "reference": 4500, "actions": ["accept", "pass"]},
       "intent": {"action": "accept"},

@@ -82,6 +82,27 @@ class ProtocolTests(unittest.TestCase):
             for current, following in zip(path, path[1:]):
                 self.assertIn(following, paths[current])
 
+    def test_decline_needs_visible_evidence_even_when_totals_match(self):
+        case = self.protocol["synthetic_only"]["uncertain_decline"]
+        checks = self.protocol["inputs"]["result"]["decline_evidence"]
+        self.assertIn("unchanged cash or stock", checks["insufficient"])
+        self.assertEqual(case["unresolved_path"][-2:], ["reconcile", "stop"])
+        self.assertEqual(case["additional_ui_inputs"], 0)
+        with TemporaryDirectory() as tmp, journal.journal(Path(tmp)) as db:
+            shared = Path(tmp) / "board"
+            shared.mkdir()
+            journal.start(db, shared)
+            token = journal.advise(db, case["before"])["pending"]
+            journal.attempt(db, token, case["intent"])
+            with self.assertRaises(ValueError):
+                journal.attempt(db, token, case["intent"])
+            self.assertEqual(journal.status(db)["pending"], token)
+            verified = case["if_later_independently_verified"]
+            self.assertEqual(verified["path"], ["status", "reconcile", "confirm"])
+            effect = journal.confirm(db, token, verified["result"])
+            self.assertEqual(effect["delta_cash"], 0)
+            self.assertIsNone(journal.status(db)["pending"])
+
     def test_examples_round_trip_in_isolated_journal(self):
         examples = self.protocol["synthetic_only"]
         with TemporaryDirectory() as tmp, journal.journal(Path(tmp)) as db:

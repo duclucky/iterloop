@@ -165,7 +165,9 @@ Không tải lại trang, bấm lại, chọn bỏ qua hay đoán kết quả. K
 thiếu dấu cũng không chứng minh chưa bấm. Không bổ sung dấu sau sự kiện.
 Chỉ xác nhận khi có bằng chứng hiển thị đúng giao dịch và đủ số liệu
 ngay sau đó (mua một thẻ: tiền giảm đúng giá ròng, kho tăng một thẻ,
-đọc số lãi thực tế). Nếu chưa rõ, giữ bước chờ và dừng; chỉ dùng
+đọc số lãi thực tế). Khi từ chối, cần lịch sử khớp đúng lần từ chối hoặc
+phản hồi rõ ràng trên màn hình. Tiền không đổi không chứng minh đã từ chối;
+không bấm lại. Nếu chưa rõ, giữ bước chờ và dừng; chỉ dùng
 `python3 -m iterloop exclude RUN` để lưu riêng ván không thể xác minh. Không dùng
 để loại ván xấu. Lỗi ghi sổ: kiểm tra `status`, chỉ thử lại **lệnh ghi sổ** với
 cùng dữ liệu sau khi đối chiếu. Không xóa bảng riêng hay chia sẻ sổ cục bộ.

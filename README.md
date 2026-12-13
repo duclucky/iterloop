@@ -91,8 +91,16 @@ retry, refresh, choose another action or assume the click failed.
    the entire journal locally without a board entry or policy credit.
    It neither cancels the remote action nor authorizes another run.
 
-See `synthetic_only.uncertain_purchase` in `python3 -m iterloop instructions`
-for separate unresolved, verified and excluded paths.
+**Declines also need proof.** Unchanged cash and stock are consistent with
+both a refusal and a click that never registered. Require visible history
+matching this exact refusal or explicit on-screen feedback confirming it.
+An offer disappearing is not enough. Without proof, leave pending and stop;
+never decline twice. With proof, verify the displayed totals. Record a
+trade refusal as `pass/passed` and a menu refusal as `review/verified` with
+the actual choice code.
+
+See `synthetic_only.uncertain_purchase` and `synthetic_only.uncertain_decline`
+in `python3 -m iterloop instructions` for separate recovery paths.
 
 ## Which evidence counts
 
