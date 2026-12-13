@@ -50,8 +50,12 @@ class RiskTests(unittest.TestCase):
         checked = dict(failure_cost=300, success_cost=7300, commits=True)
         self.assertEqual(choice(quote=7501, **checked), "verify")
         self.assertIsNone(choice(quote=7500, **checked))
-        for over in ("fee", "real_price", "success_cost", "failure_cost"):
+        for over in ("fee", "failure_cost"):
             self.assertEqual(choice(fake_loss=6000, **{over: 7501}), "buy_unchecked")
+        for over in ("real_price", "success_cost"):
+            self.assertEqual(choice(fake_loss=6000, commits=True, **{over: 7501}), "buy_unchecked")
+            self.assertIsNone(choice(fake_loss=6000, commits=False, **{over: 7501}))
+            self.assertIsNone(choice(fake_loss=6000, **{over: 7501}))
         self.assertEqual(choice(quote=7501, fee=7501), "pass")
         self.assertIsNone(choice(fake_loss=6000, real_price=7500))
 

@@ -121,7 +121,9 @@ def authentication(state):
         loss = terms["fake_loss"]
         if loss <= budget:
             scores["buy_unchecked"] = p * genuine_edge - (10000 - p) * loss
-    check_costs = ("fee", "real_price", "success_cost", "failure_cost")
+    check_costs = ("fee", "failure_cost")
+    if terms.get("commits") is True:
+        check_costs += ("real_price", "success_cost")
     if "verify" in feasible and all(terms[k] <= budget for k in check_costs if k in terms):
         if (terms.get("commits") is not True or "success_cost" not in terms
                 or "failure_cost" not in terms):
