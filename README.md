@@ -67,8 +67,9 @@ whole runs, not individual clicks. Per arm it requires 30 compliant completions,
 It favors the challenger only if:
 
 1. Its target hit fraction is no lower.
-2. Its nearest-rank 90th percentile is at least $50 higher overall and higher in
-   both halves. This is a proxy for upside, not proof of more target hits.
+2. Its nearest-rank 90th percentile is at least $50 higher across all compliant
+   runs and higher among exposed runs in both halves. This is a proxy for upside,
+   not proof of more target hits.
 3. Median deterioration is at most $50 and 10th percentile deterioration at most $100.
 
 After a verdict the favored arm gets 80% of new assignments; the rest check

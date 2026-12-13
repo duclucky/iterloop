@@ -109,10 +109,14 @@ def publish(folder, row):
             path.unlink(missing_ok=True)
 
 
+def was_exposed(row):
+    return any(s["triggers"] for s in row["contexts"].values())
+
+
 def metrics(rows):
     scores = sorted(row["profit"] for row in rows)
     n = len(scores)
-    exposed = sum(any(s["triggers"] for s in row["contexts"].values()) for row in rows)
+    exposed = sum(map(was_exposed, rows))
     return {
         "runs": n, "exposed_runs": exposed,
         "hits": sum(p >= TARGET for p in scores),
@@ -135,7 +139,8 @@ def evaluate(arms, groups):
         return BASE, "keep direct: insufficient upper-tail gain"
     # Split by random identifier, not score, date, file order or worker.
     for bit in (0, 1):
-        left, right = (metrics([r for r in groups[p] if int(r["run"][-1], 16) % 2 == bit])
+        left, right = (metrics([r for r in groups[p] if was_exposed(r)
+                                and int(r["run"][-1], 16) % 2 == bit])
                        for p in POLICIES)
         if min(left["exposed_runs"], right["exposed_runs"]) < 5:
             return BASE, "collect: insufficient split coverage"

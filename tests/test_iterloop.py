@@ -108,6 +108,12 @@ class LearningTests(unittest.TestCase):
                                     for i in range(40, 80)]
             self.assertEqual(board.aggregate(rows)["champion"], BASE)
 
+    def test_windfalls_without_exposure_cannot_drive_promotion(self):
+        rows = cohort()[:40]
+        rows += [row(i, TRIAL, -100) for i in range(40, 60)]
+        rows += [row(i, TRIAL, 12000, exposed=False) for i in range(60, 80)]
+        self.assertEqual(board.aggregate(rows)["champion"], BASE)
+
     def test_target_hit_rate_and_deviations(self):
         rows = cohort()
         rows[1]["profit"] = TARGET
@@ -218,6 +224,25 @@ class JournalTests(unittest.TestCase):
         (self.shared / "wrong.json").write_text(board.encode(row(2)))
         with self.assertRaises(ValueError):
             board.read_board(self.shared)
+
+    def test_interrupted_finish_cannot_change_board_or_continue(self):
+        with journal.journal(self.home) as db:
+            run = journal.start(db, self.shared)["run"]
+            step = journal.advise(db, {**OFFER, "actions": ["accept", "pass"]})
+            journal.confirm(db, step["pending"], BOUGHT)
+            with self.assertRaises(ValueError):
+                journal.finish(db, self.home, run, CLOSE)
+        with self.assertRaises(InterruptedError), journal.journal(self.home) as db:
+            journal.finish(db, self.shared, run, CLOSE)
+            raise InterruptedError
+        with journal.journal(self.home) as db:
+            self.assertTrue(journal.status(db)["retry_finish"])
+            with self.assertRaises(ValueError):
+                journal.advise(db, OFFER)
+            with self.assertRaises(ValueError):
+                journal.exclude(db, run)
+            journal.finish(db, self.shared, run, CLOSE)
+        self.assertEqual(len(board.read_board(self.shared)), 1)
 
     def test_reject_storage_in_checkout(self):
         with self.assertRaises(ValueError):

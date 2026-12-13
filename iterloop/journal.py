@@ -36,7 +36,8 @@ def journal(home):
         db.row_factory = sqlite3.Row
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS runs(
-            id TEXT PRIMARY KEY, snapshot TEXT, policy TEXT, state TEXT, summary TEXT)""")
+            id TEXT PRIMARY KEY, snapshot TEXT, policy TEXT, state TEXT, summary TEXT,
+            board_path TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS steps(
             run TEXT, seq INTEGER, token TEXT, day INTEGER, entry TEXT, pending INTEGER,
             PRIMARY KEY(run, seq))""")
@@ -47,10 +48,16 @@ def active(db):
     return db.execute("SELECT * FROM runs WHERE state='active'").fetchone()
 
 
-def current(db):
+def current(db, *, closing_run=False):
     run = active(db)
     require(run is not None, "no active journal")
+    if not closing_run:
+        require(not published(run), "result already published; retry finish with same ledger")
     return run
+
+
+def published(run):
+    return (Path(run["board_path"]) / (run["id"] + ".json")).exists()
 
 
 def last(db, run):
@@ -67,6 +74,7 @@ def status(db):
     snap = parse(run["snapshot"])
     return {
         "active": True, "run": run["id"], "policy": run["policy"],
+        "retry_finish": published(run),
         "revision": snap["revision"], "steps": step["seq"] if step else 0,
         "last": parse(step["entry"]) if step else None,
         "pending": step["token"] if step and step["pending"] else None,
@@ -78,8 +86,8 @@ def start(db, shared):
     snap = board.aggregate(board.read_board(shared))
     run_id = uuid4().hex
     policy = board.assign(snap)
-    db.execute("INSERT INTO runs VALUES(?,?,?,'active',NULL)",
-               (run_id, encode(snap), policy))
+    db.execute("INSERT INTO runs VALUES(?,?,?,'active',NULL,?)",
+               (run_id, encode(snap), policy, str(shared)))
     return {"run": run_id, "policy": policy, "board": snap}
 
 
@@ -109,8 +117,9 @@ def confirm(db, token, result):
 
 
 def finish(db, shared, run_id, ledger):
-    run = current(db)
+    run = current(db, closing_run=True)
     require(run["id"] == run_id, "wrong run")
+    require(str(shared) == run["board_path"], "restore original board directory before closing")
     step = last(db, run)
     require(step and not step["pending"], "missing or unresolved observations")
     fields(ledger, ("profit", "sold", "held", "other"))

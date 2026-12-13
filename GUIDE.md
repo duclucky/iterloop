@@ -96,7 +96,9 @@ số sau bước khi biết chắc kết quả tức thì. Đừng gán lợi nh
 
 ## Khôi phục
 
-`status` hiển thị bước cuối. Nếu còn `pending`, đối chiếu lịch sử hiển thị trước
+`status` hiển thị bước cuối. Nếu `retry_finish` là true, kết quả đã lên bảng
+nhưng sổ riêng chưa đóng; chạy lại `finish` với cùng số liệu và đúng thư mục bảng.
+Nếu còn `pending`, đối chiếu lịch sử hiển thị trước
 khi ghi kết quả; không tự bấm lại. Nếu không xác minh được, dừng; chỉ dùng
 `python3 -m iterloop exclude RUN` để lưu riêng ván không thể xác minh. Không dùng
 để loại ván xấu. Lỗi ghi sổ: kiểm tra `status`, chỉ thử lại **lệnh ghi sổ** với
