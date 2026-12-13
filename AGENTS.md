@@ -40,16 +40,20 @@ Only after a fresh explicit request to play, and if permitted by the organizer:
    Distinguish one quote from a menu (`wholesale` or `full_set`). Only use
    visible non-identifying customer types. Never infer a type from a name.
 3. Before each choice, inspect visible state. Ask for advice, compare the enabled
-   alternatives, recheck the same offer, act at most once via the normal UI, verify
+   alternatives and recheck the same offer. Mark the intended action locally
+   with `attempt TOKEN` before acting at most once via the normal UI. Verify
    the result, then record it. For manual events include the actual `choice`
    from `choice_codes`; never enter free text. Use the same criteria to list
    verified `feasible` options in both arms. Follow only the pinned advice,
    never a proposal from the board. A `suggested_choice` still requires a UI
    check. Record deviations truthfully. Never execute a shadow action.
    The adviser cannot click, authenticate, check permission or verify the screen.
-4. On interruption check `status` first. Pending does **not** mean unclicked. Reconcile
-   against visible history; never retry a click by guessing. Leave uncertain records
-   pending or exclude the run. Never omit losses to improve the table.
+4. On interruption or an unchanged screen, freeze all UI input and check
+   `status`. Neither pending nor a missing marker means unclicked. Never
+   replay, refresh, pass instead or invent a result. Follow the
+   [recovery procedure](README.md#recovering-a-pending-decision). Leave
+   uncertain records pending. A refusal needs matching visible history
+   or explicit feedback; unchanged cash is not proof. Never omit losses.
 5. Record only the confirmed final ledger. Use `--all-decisions` only with
    uninterrupted coverage from the opening through closing; otherwise keep
    the result partial. Stop after the authorized scope. A new
