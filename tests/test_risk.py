@@ -9,6 +9,7 @@ from unittest.mock import patch
 from iterloop import board, journal, study
 from iterloop.__main__ import execute, parser
 from iterloop.policy import BASE, BUYERS, BUYERS_V1, BUYER_ARMS, RISK, RISK_V1, RISK_V2, RISK_V3, TRIAL, recommend
+from iterloop.policy import ENTRY, ENTRY_ARMS
 
 
 PROTOCOL = board.parse((Path(__file__).resolve().parents[1] / "iterloop/agent.json").read_bytes())
@@ -18,10 +19,40 @@ PAIR = EXAMPLES["unidentified_pair"]
 EXIT = EXAMPLES["exit"]
 LATE = EXAMPLES["late_lot"]
 STAFF = PROTOCOL["synthetic_only"]["buyer_trial"]
+ASK = PROTOCOL["synthetic_only"]["entry_trial"]
 LEDGER = dict(profit=1000, sold=750, held=250, other=0)
 
 
 class RiskTests(unittest.TestCase):
+    def test_entry_only_counters_affordable_free_nonpositive_buys(self):
+        state = ASK["before"]
+        old = dict(board.aggregate([]), risk_trial=RISK)
+        for arm in ENTRY_ARMS:
+            snap = dict(old, risk_trial=ENTRY, entry_arm=arm)
+            for offer in (state, dict(state, quote=10000), dict(state, cash=10400)):
+                advice = recommend(offer, BASE, snap)
+                self.assertTrue(advice["entry_eligible"])
+                self.assertFalse(advice["trigger"])
+                self.assertEqual(advice["action"], ASK[arm]["action"])
+            for changes in (dict(free_counter=False), dict(cash=10399), dict(actions=["haggle", "pass"]),
+                            dict(actions=["accept", "pass"])):
+                advice = recommend(dict(state, **changes), BASE, snap)
+                self.assertFalse(advice["entry_eligible"])
+                self.assertEqual(advice["action"], "pass")
+            for other in (COUNTER["before"], PAIR["before"], EXIT["before"], LATE["before"]):
+                self.assertEqual(recommend(other, BASE, snap), recommend(other, BASE, old))
+            self.assertEqual(recommend(dict(state, quote=9999), BASE, snap)["action"], "accept")
+            with self.assertRaises(ValueError):
+                recommend(state, TRIAL, snap)
+        self.assertEqual(recommend({k: v for k, v in state.items() if k != "free_counter"},
+                                   BASE, dict(snap, entry_arm="counter"))["action"], "pass")
+        for bad in (dict(state, free_counter=1), dict(state, kind="sell"), dict(state, free_counter=None)):
+            with self.assertRaises(ValueError):
+                recommend(bad, BASE, snap)
+        for invalid in (old, dict(old, risk_trial=BUYERS, buyer_arm="hire"), dict(snap, entry_arm="bad")):
+            with self.assertRaises(ValueError):
+                recommend(state, BASE, invalid)
+
     def advice(self, state):
         return recommend(state, TRIAL, dict(board.aggregate([]), risk_trial=RISK))
 
@@ -281,6 +312,106 @@ class StudyTests(unittest.TestCase):
     def start_buyer(self, db, arm):
         with patch("iterloop.journal.secrets.choice", return_value=arm):
             return journal.start(db, self.shared, buyer_trial=True)["run"]
+
+    def start_entry(self, db, arm="counter"):
+        with patch("iterloop.journal.secrets.choice", return_value=arm) as draw:
+            run = journal.start(db, self.shared, entry_trial=True)
+        draw.assert_called_once_with(ENTRY_ARMS)
+        return run["run"]
+
+    def test_entry_restart_link_and_exact_settlement(self):
+        with journal.journal(self.home) as db:
+            run = self.start_entry(db)
+            result = self.act(db, ASK["before"], dict(action="haggle"), ASK["counter"])
+        with journal.journal(self.home) as db:
+            self.assertEqual(journal.status(db)["entry_arm"], "counter")
+            link = dict(counter_token=result["counter_token"])
+            for changes in ({}, dict(counter_token="wrong"), dict(link, day=71),
+                            dict(link, actions=ASK["before"]["actions"])):
+                with self.assertRaises(ValueError):
+                    journal.advise(db, dict(ASK["follow"], **changes))
+            step = journal.advise(db, dict(ASK["follow"], counter_token=result["counter_token"]))
+            self.assertEqual(step["action"], "accept")
+            self.assertNotEqual(step["pending"], result["counter_token"])
+            journal.attempt(db, step["pending"], {"action": "accept"})
+            for bad in (dict(ASK["settlement"], cash=15701), dict(ASK["settlement"], stock=5)):
+                with self.assertRaises(ValueError):
+                    journal.confirm(db, step["pending"], bad)
+            journal.confirm(db, step["pending"], ASK["settlement"])
+            closed = journal.finish(db, self.shared, run, LEDGER, all_decisions=True)
+            self.assertEqual(closed["evidence"], "partial")
+            self.assertNotIn("entry_arm", board.read_board(self.shared)[0])
+            arm = study.evaluate(db, ENTRY)["arms"]["counter"]
+            self.assertEqual((arm["opportunities"], arm["conversions"]), (1, 1))
+            record, = arm["runs"]
+            purchase, = record["offers"]
+            self.assertEqual(purchase["debit"], 9300)
+            self.assertEqual(purchase["displayed_profit_change"], 315)
+            self.assertEqual(record["closing_profit"], 1000)
+
+    def test_entry_reprices_only_with_strict_discount_and_rounded_reserve(self):
+        with journal.journal(self.home) as db:
+            for cash, quote, expected in ((12001, 9000, "accept"), (12001, 9001, "pass"),
+                                          (25000, 9999, "accept"), (25000, 10000, "pass"),
+                                          (25000, 10001, "pass"), (25000, 10400, "pass")):
+                run = self.start_entry(db)
+                result = dict(ASK["counter"], cash=cash, outcome="retained" if quote == 10400 else "improved")
+                link = self.act(db, dict(ASK["before"], cash=cash), dict(action="haggle"), result)
+                follow = dict(ASK["follow"], quote=quote, cash=cash, counter_token=link["counter_token"])
+                step = journal.advise(db, follow)
+                self.assertEqual(step["reserve"], 3001 if cash == 12001 else 6250)
+                self.assertEqual(step["action"], expected)
+                journal.attempt(db, step["pending"], dict(action="pass"))
+                journal.confirm(db, step["pending"], dict(ASK["pass"], cash=cash))
+                journal.finish(db, self.shared, run, LEDGER)
+            arm = study.evaluate(db, ENTRY)["arms"]["counter"]
+            self.assertEqual((arm["opportunities"], arm["conversions"], arm["incomplete"]), (6, 0, 0))
+            self.assertEqual(arm["runs"][0]["deviations"], 1)
+
+    def test_entry_walk_unmarked_and_missing_followup_never_count_as_conversions(self):
+        with journal.journal(self.home) as db:
+            run = self.start_entry(db)
+            self.act(db, ASK["before"], dict(action="haggle"), dict(ASK["counter"], outcome="walked"))
+            self.act(db, ASK["before"], dict(action="haggle"), ASK["counter"])
+            journal.finish(db, self.shared, run, LEDGER)
+            run = self.start_entry(db)
+            token = journal.advise(db, ASK["before"])["pending"]
+            journal.confirm(db, token, ASK["counter"])
+            with self.assertRaises(ValueError):
+                journal.advise(db, ASK["follow"])
+            journal.finish(db, self.shared, run, LEDGER)
+            arm = study.evaluate(db, ENTRY)["arms"]["counter"]
+            self.assertEqual((arm["opportunities"], arm["conversions"], arm["incomplete"]), (3, 0, 2))
+            walk, missing = arm["runs"][0]["offers"]
+            self.assertEqual(walk["outcome"], "walked")
+            self.assertIsNone(missing["debit"])
+            self.assertIsNone(missing["displayed_profit_change"])
+
+    def test_entry_no_hires_and_no_replacements_or_pooling(self):
+        with journal.journal(self.home) as db, patch("iterloop.study.SAMPLE", 2):
+            journal.exclude(db, self.start_entry(db))
+            for arm in ("counter", "pass", "pass", "counter"):
+                run = self.start_entry(db, arm)
+                state = {k: v for k, v in STAFF["before"].items() if k != "traffic"}
+                step = journal.advise(db, state)
+                self.assertEqual(step["suggested_choice"], "decline")
+                with self.assertRaises(ValueError):
+                    journal.attempt(db, step["pending"], STAFF["hire"]["intent"])
+                journal.attempt(db, step["pending"], STAFF["no_hire"]["intent"])
+                journal.confirm(db, step["pending"], STAFF["no_hire"]["result"])
+                self.act(db, dict(COUNTER["before"], day=120), dict(action="accept"),
+                         dict(COUNTER["settlement"], cash=35400))
+                journal.finish(db, self.shared, run, LEDGER)
+            result = study.evaluate(db, ENTRY)
+            self.assertEqual(result["status"], "incomplete")
+            self.assertFalse(result["policy_credit"])
+            counter, control = (result["arms"][k] for k in ENTRY_ARMS)
+            self.assertEqual((counter["assigned"], counter["excluded"], counter["outside_sample"]), (3, 1, 1))
+            self.assertIsNone(counter["mean_closing_profit"])
+            self.assertEqual(control["no_opportunity"], 2)
+            self.assertEqual(control["mean_closing_profit"], 1000)
+            self.assertEqual(study.evaluate(db)["observed"]["buy"], {})
+            self.assertEqual(study.evaluate(db, BUYERS)["arms"]["hire"]["assigned"], 0)
 
     def test_hire_once_across_restart_exact_fee_and_separate_window(self):
         state, hire = STAFF["before"], STAFF["hire"]

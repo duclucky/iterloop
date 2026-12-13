@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v12, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v13, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -277,6 +277,42 @@ interruption; do not guess a match. An outstanding receipt at close
 makes the run partial. Only counts (`delayed`, `received`) and total
 `net` are added to the auction summary. Receipts never change the original
 immediate delta or the ledger. Never add proceeds to the score yourself.
+
+## Optional entry trial
+
+Does negotiating instead of refusing overpriced cards improve **closing
+profit**? A lower ask could unlock a discounted purchase, but unsold
+cards can tie up cash needed for a better lot.
+
+Before each explicitly authorized fresh ranked run, use
+`python3 -m iterloop start --authorized-ranked --entry-trial` alone.
+Check `status.risk_trial` = `entry-v1` and the independently randomized
+`entry_arm` (`pass` or `counter`, equal odds). No redraws or mid-run
+switches. Both arms buy affordable discounted singles directly, decline
+staffing for free, and use reserve-v4 exits, wholesale and authentication.
+Keep other decisions fixed. Stop if obligations or terms are unclear.
+
+1. On a single `buy`, include top-level `"free_counter":true` in either
+   arm only for a visibly enabled, free, nonbinding counter with a
+   separate decision or walk. Omit if uncertain. A button alone is
+   insufficient. A disabled or unaffordable Buy still means pass.
+2. For an eligible ask at or above reference, the pass arm passes and
+   the counter arm tries once. Mark before acting. Confirm an explicit
+   walk, or link the immediate same-card decision after an improved or
+   retained quote with `counter_token`. Stop without a valid link.
+3. Only buy at a verified net price **below** reference that leaves
+   at least a quarter of current cash (round up) and covers obligations.
+   No late exception. Mark and confirm this second decision separately.
+   See `synthetic_only.entry_trial` in the English protocol.
+
+Between runs use `python3 -m iterloop study --trial entry-v1` on the
+same release and journal. Compare closing profit by assignment including
+losses and no-opportunity runs. Each arm's first 30 slots are fixed;
+excluded slots cannot be replaced and prevent a complete comparison.
+Inspect conversions (followed marked counter through exact settlement),
+gaps, deviations and incomplete chains separately. Cash spent, quoted
+spread and immediate displayed changes are not closing gains. Use ordinary
+finish; no policy credit or automatic promotion.
 
 ## Optional buyer traffic trial
 
@@ -501,7 +537,7 @@ profit, cost basis or closing value to individual cards. No strategy credit.
 
 ### Unidentified wholesale pair
 
-In `reserve-v4` or `buyers-v2`, if **Best two only** names no cards, use every
+In `reserve-v4`, `entry-v1` or `buyers-v2`, if **Best two only** names no cards, use every
 visible individual reference from the same lot. Confirm the pair consists
 of two of those cards. Include repeats, not identifiers. Supply the exact
 displayed price and count for each enabled purchase, even when the trial

@@ -517,6 +517,34 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.cli("confirm", token, data=result),
                          dict(delta_cash=7003, delta_profit=128, followed=False))
 
+    def test_entry_trial_protocol_and_cli(self):
+        protocol = self.cli("instructions")
+        trial = protocol["entry_trial"]
+        example = protocol["synthetic_only"]["entry_trial"]
+        for flag in ("--risk-trial", "--buyer-trial"):
+            self.cli(*trial["start"], flag, fail=True)
+        run = self.cli(*trial["start"])
+        arm = run["board"]["entry_arm"]
+        self.assertIn(arm, trial["arms"])
+        self.assertEqual(run["policy"], BASE)
+        self.assertIsNone(run["board"]["assignment"])
+        self.assertEqual(self.cli("status")["entry_arm"], arm)
+        self.cli(*trial["evaluation"]["command"], fail=True)
+        step = self.cli("advise", data=example["before"])
+        self.assertTrue(step["entry_eligible"])
+        self.assertEqual(step["action"], example[arm]["action"])
+        self.cli("attempt", step["pending"], data=dict(action=step["action"]))
+        result = self.cli("confirm", step["pending"], data=example[arm])
+        if arm == "counter":
+            follow = dict(example["follow"], counter_token=result["counter_token"])
+            step = self.cli("advise", data=follow)
+            self.cli("attempt", step["pending"], data=dict(action=step["action"]))
+            self.cli("confirm", step["pending"], data=example["settlement"])
+        self.cli("finish", run["run"], "--closed-ranked", data=CLOSE)
+        study = self.cli(*trial["evaluation"]["command"])
+        self.assertEqual(study["trial"], trial["id"])
+        self.assertEqual(study["arms"][arm]["conversions"], int(arm == "counter"))
+
     def test_buyer_trial_cli_pins_assignment_and_studies_only_this_cohort(self):
         protocol = self.cli("instructions")
         trial = protocol["buyer_trial"]

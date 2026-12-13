@@ -74,6 +74,8 @@ def parser():
                         help="opt in before opening: protect bids, reserve cash and test thin buys")
     trials.add_argument("--buyer-trial", action="store_true",
                         help="opt in before opening: one bounded in-game buyer hire versus no hire")
+    trials.add_argument("--entry-trial", action="store_true",
+                        help="opt in before opening: counter versus pass on asks at or above reference")
     commands.add_parser("advise", help="read one visible observation as JSON on stdin")
     attempt = commands.add_parser("attempt", help="mark intended action once before any UI input")
     attempt.add_argument("token")
@@ -115,7 +117,8 @@ def execute(args):
         if args.cmd == "status":
             return journal.status(db)
         if args.cmd == "start":
-            return journal.start(db, shared, risk_trial=args.risk_trial, buyer_trial=args.buyer_trial)
+            return journal.start(db, shared, risk_trial=args.risk_trial, buyer_trial=args.buyer_trial,
+                                 entry_trial=args.entry_trial)
         if args.cmd == "advise":
             return journal.advise(db, data)
         if args.cmd == "attempt":

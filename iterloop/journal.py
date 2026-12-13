@@ -10,7 +10,7 @@ from uuid import uuid4
 from . import board
 from .board import encode, parse
 from .policy import BASE, BUNDLES, BUYERS, BUYERS_V1, BUYER_ARMS, CAPITAL_TRIALS, CHOICES, EXIT_TRIALS
-from .policy import FREE_REFUSALS, LIMIT, RISK, TARGET, TRIAL
+from .policy import ENTRY, ENTRY_ARMS, FREE_REFUSALS, LIMIT, RISK, TARGET, TRIAL
 from .policy import fields, integer, lot_key, recommend, require, reserve, verify
 
 
@@ -127,6 +127,7 @@ def status(db):
         "assignment": snap.get("assignment"),
         "risk_trial": snap.get("risk_trial"),
         "buyer_arm": snap.get("buyer_arm"),
+        "entry_arm": snap.get("entry_arm"),
         "retry_finish": published(run),
         "revision": snap["revision"], "steps": step["seq"] if step else 0,
         "last": entry,
@@ -134,12 +135,15 @@ def status(db):
     }
 
 
-def start(db, shared, *, risk_trial=False, buyer_trial=False):
-    require(not (buyer_trial and risk_trial), "choose just one trial")
+def start(db, shared, *, risk_trial=False, buyer_trial=False, entry_trial=False):
+    require(sum((buyer_trial, risk_trial, entry_trial)) <= 1, "choose just one trial")
     require(not active(db), "run already active; check status")
     snap = board.aggregate(board.read_board(shared), include_diagnostics=False)
     run_id = uuid4().hex
-    if buyer_trial:
+    if entry_trial:
+        policy = BASE
+        snap.update(risk_trial=ENTRY, entry_arm=secrets.choice(ENTRY_ARMS), assignment=None)
+    elif buyer_trial:
         policy = BASE
         snap.update(risk_trial=BUYERS, buyer_arm=secrets.choice(BUYER_ARMS), assignment=None)
     elif risk_trial:
@@ -184,6 +188,9 @@ def advise(db, state):
         return _reserve(db, run, step, state, counter_step=step["seq"])
     require(not snapshot.get("risk_trial") or not linkable_counter(snapshot, previous),
             "link the verified follow-up with counter_token")
+    require(not (snapshot.get("risk_trial") == ENTRY and counter_open(previous)
+                 and previous["before"]["kind"] == "buy"),
+            "unmarked buy counter; stop rather than treat its follow-up as a new offer")
     return _reserve(db, run, step, state)
 
 
@@ -235,6 +242,7 @@ def _reserve(db, run, step, state, *, counter_step=None):
     used = bulk and snapshot.get("risk_trial") in CAPITAL_TRIALS and release_used(db, run["id"])
     staff = type(state) is dict and state.get("kind") == "staff" and snapshot.get("risk_trial") == BUYERS
     advice = recommend(state, run["policy"], snapshot, release_used=used,
+                       linked_buy=counter_step is not None and state["kind"] == "buy",
                        buyer_used=staff and buyer_used(db, run["id"]))
     if "lot_card" in state.get("exit", {}):
         price = available_lot_price(db, run["id"], state["exit"]["lot_card"])
@@ -264,6 +272,8 @@ def attempt(db, token, intent):
         fields(intent, ("action", "choice"))
         require(intent["action"] == "review" and intent["choice"] in CHOICES[state["kind"]],
                 "expected review and a known choice for this event")
+        if entry["advice"].get("no_hire"):
+            require(intent["choice"] == "decline", "no hires in either entry arm")
         if "traffic" in entry["advice"]:
             require(intent["choice"] in ("decline", entry["advice"]["suggested_choice"]),
                     "only one eligible buyer hire in the hire arm; otherwise decline")
