@@ -74,7 +74,7 @@ def bundle_choice(state):
     kind, offers = state["kind"], state["offers"]
     fallback = CHOICES[kind][-1]
     feasible = state.get("feasible", [])
-    require(fallback in feasible and len(feasible) >= 2, "include the enabled no-trade choice")
+    require(fallback in feasible, "include the enabled no-trade choice")
     fields(offers, [code for code in feasible if code != fallback])
     edges = {fallback: 0}
     for code, offer in offers.items():

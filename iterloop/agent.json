@@ -409,7 +409,7 @@
         ],
         "offers": "Only for wholesale and full_set. Supply feasible including the no-trade code and all executable choices. Key offers by each feasible trade code, excluding no-trade. Each value requires positive integer quote (net total), reference (total for exactly those cards), quantity (explicit card count). Omit offers when any total or quantity is unclear; never fabricate from percentages. Compare the largest positive affordable edge, otherwise decline or keep. A positive tie or missing offers needs manual review. Confirm actual cash and stock changes against the selected totals.",
         "feasible": "Not allowed for opening or other. Otherwise list unique enabled and affordable choice codes after checking fees, time and inventory. Apply identical criteria in both arms. Omit if uncertain.",
-        "decision": "review is not a button. Check the event below. A suggested_choice applies only with at least two feasible options including that choice. Without one, compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
+        "decision": "review is not a button. Check the event below. For a bundle with only decline or keep feasible, use an empty offers object to get that no-trade suggestion. Otherwise a suggested_choice requires at least two feasible options including that choice. Without one, compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
         "kinds": {
           "opening": {
             "codes": [

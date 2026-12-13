@@ -116,7 +116,8 @@ the full reference. Synthetic observations:
            "half":{"quote":21000,"reference":20000,"quantity":3}}}
 ```
 
-Include every feasible trade and the no-trade code. With exact totals
+Include every feasible trade and the no-trade code. If only the no-trade
+code is feasible, use `"offers":{}` to suggest that code. With exact totals
 the adviser suggests the largest positive net edge against reference
 or no trade if none. Positive ties need review. If any amount or quantity
 is uncertain, omit `offers` and compare manually. Confirm as `review`,

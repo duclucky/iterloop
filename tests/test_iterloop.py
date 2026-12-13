@@ -119,6 +119,16 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recommend(state, BASE, snap)
 
+    def test_bundle_with_only_no_trade_feasible(self):
+        for kind, skip in (("wholesale", "decline"), ("full_set", "keep")):
+            state = dict(day=30, cash=0, stock=0, profit=0, kind=kind, feasible=[skip], offers={})
+            advice = recommend(state, BASE, board.aggregate([]))
+            self.assertEqual(advice["suggested_choice"], skip)
+            result = dict(action="review", choice=skip, outcome="verified", cash=0, stock=0, profit=0)
+            self.assertTrue(verify(state, advice, result)["followed"])
+            with self.assertRaises(ValueError):
+                recommend(dict(state, feasible=[advice["choice_codes"][0]]), BASE, board.aggregate([]))
+
     def test_unaffordable_and_inconsistent_bundles(self):
         state = dict(day=1, cash=500, profit=0, stock=1, kind="wholesale",
                      feasible=["best_two", "decline"],
