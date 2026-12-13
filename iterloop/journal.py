@@ -3,12 +3,13 @@
 from contextlib import closing, contextmanager
 import os
 from pathlib import Path
+import secrets
 import sqlite3
 from uuid import uuid4
 
 from . import board
 from .board import encode, parse
-from .policy import BUNDLES, CHOICES, FREE_REFUSALS, LIMIT, TARGET
+from .policy import BASE, BUNDLES, CHOICES, FREE_REFUSALS, LIMIT, RISK, TARGET, TRIAL
 from .policy import fields, integer, recommend, require, verify
 
 
@@ -78,6 +79,11 @@ def unresolved(db, run):
     return receipts, gaps
 
 
+def counter_open(entry):
+    return (entry.get("after", {}).get("outcome") in ("improved", "retained")
+            and all(entry["before"][k] == entry["after"][k] for k in ("stock", "cash")))
+
+
 def status(db):
     run = active(db)
     if not run:
@@ -94,7 +100,9 @@ def status(db):
         "active": True, "run": run["id"], "policy": run["policy"],
         "schema": snap.get("schema", board.LEGACY),
         "awaiting_receipts": receipts, "unverified_steps": gaps,
+        "awaiting_counter": step["token"] if entry and counter_open(entry) else None,
         "assignment": snap.get("assignment"),
+        "risk_trial": snap.get("risk_trial"),
         "retry_finish": published(run),
         "revision": snap["revision"], "steps": step["seq"] if step else 0,
         "last": entry,
@@ -102,12 +110,16 @@ def status(db):
     }
 
 
-def start(db, shared):
+def start(db, shared, *, risk_trial=False):
     require(not active(db), "run already active; check status")
     snap = board.aggregate(board.read_board(shared), include_diagnostics=False)
     run_id = uuid4().hex
-    policy = board.assign(snap)
-    snap["assignment"] = board.assign_experiment(snap, policy)
+    if risk_trial:
+        policy = secrets.choice((BASE, TRIAL))
+        snap.update(risk_trial=RISK, assignment=None)
+    else:
+        policy = board.assign(snap)
+        snap["assignment"] = board.assign_experiment(snap, policy)
     db.execute("INSERT INTO runs VALUES(?,?,?,'active',NULL,?)",
                (run_id, encode(snap), policy, str(shared)))
     return {"run": run_id, "policy": policy, "board": snap}
@@ -117,10 +129,30 @@ def advise(db, state):
     run = current(db)
     step = last(db, run)
     require(not step or not step["pending"], "pending action; check status, never repeat blindly")
+    previous = parse(step["entry"]) if step else {}
+    snapshot = parse(run["snapshot"])
+    if type(state) is dict and "counter_token" in state:
+        state = state.copy()
+        token = state.pop("counter_token")
+        require(snapshot.get("schema") == board.SCHEMA and counter_open(previous)
+                and token == step["token"] and previous.get("attempt") == {"action": "haggle"},
+                "expected the immediately preceding marked counter")
+        before = previous["before"]
+        require(all(state.get(k) == before[k] for k in ("kind", "day", "cash", "stock", "reference"))
+                and state.get("profit") == previous["after"]["profit"]
+                and state.get("actions") in (["accept", "pass"], ["pass", "accept"]),
+                "counter must match the same offer without another haggle")
+        integer(state.get("quote"), 1)
+        gain = (before["quote"] - state["quote"]) * (1 if before["kind"] == "buy" else -1)
+        improved = previous["after"]["outcome"] == "improved"
+        require(gain > 0 if improved else gain == 0, "quote contradicts the counter outcome")
+        return _reserve(db, run, step, state, counter_step=step["seq"])
+    require(not snapshot.get("risk_trial") or not counter_open(previous),
+            "link the verified follow-up with counter_token")
     return _reserve(db, run, step, state)
 
 
-def _reserve(db, run, step, state):
+def _reserve(db, run, step, state, *, counter_step=None):
     snapshot = parse(run["snapshot"])
     if snapshot.get("schema") != board.SCHEMA and type(state) is dict:
         require(state.get("kind") not in BUNDLES and "customer_type" not in state,
@@ -130,6 +162,8 @@ def _reserve(db, run, step, state):
     seq = step["seq"] + 1 if step else 1
     token = uuid4().hex
     entry = {"before": state, "advice": advice}
+    if counter_step is not None:
+        entry["counter_step"] = counter_step
     db.execute("INSERT INTO steps VALUES(?,?,?,?,?,1)",
                (run["id"], seq, token, state["day"], encode(entry)))
     return {"step": seq, "pending": token, **advice}
@@ -198,8 +232,12 @@ def confirm(db, token, result):
         require(parse(run["snapshot"]).get("schema") == board.SCHEMA,
                 "delayed receipts require a new v4 journal")
     entry.update(after=result, effect=effect)
+    if parse(run["snapshot"]).get("risk_trial") and result["outcome"] in ("improved", "retained"):
+        require(counter_open(entry), "expected unchanged totals and a separate decision")
     db.execute("UPDATE steps SET entry=?, pending=0 WHERE run=? AND seq=?",
                (encode(entry), step["run"], step["seq"]))
+    if counter_open(entry):
+        return dict(effect, counter_token=token)
     return dict(effect, receipt_token=token) if result.get("delayed") else effect
 
 
@@ -235,9 +273,12 @@ def finish(db, shared, run_id, ledger, *, all_decisions=False):
     # Existing journals must retry publication with the original wire format.
     snapshot = parse(run["snapshot"])
     schema = snapshot.get("schema", board.LEGACY)
+    # Neither arm is the standard parent strategy, even with complete observation.
+    risk_trial = snapshot.get("risk_trial")
     row = board.summarize(run_id, run["policy"], ledger["profit"],
                           (parse(entry[0]) for entry in entries),
-                          attested=all_decisions, schema=schema, assignment=snapshot.get("assignment"))
+                          attested=all_decisions and not risk_trial, schema=schema,
+                          assignment=snapshot.get("assignment"))
     # The local transaction may be retried after a crash; publication is immutable.
     board.publish(shared, row)
     db.execute("UPDATE runs SET state='closed', summary=? WHERE id=?",
@@ -245,7 +286,7 @@ def finish(db, shared, run_id, ledger, *, all_decisions=False):
     return {"run": run_id, "profit": ledger["profit"], "hit": ledger["profit"] >= TARGET,
             "eligible_for_policy": board.evidence(row) == "eligible",
             "evidence": board.evidence(row), "coverage": row.get("coverage"),
-            "contexts": row["contexts"]}
+            "risk_trial": risk_trial, "contexts": row["contexts"]}
 
 
 def exclude(db, run_id):

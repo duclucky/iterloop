@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v5, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v6, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -193,3 +193,15 @@ Giữa các ván, xem `board.diagnostics` để tìm lỗi qua các bước đã
 của những ván v4 đã chốt nhưng thiếu dữ liệu. Các bước chưa rõ không được
 đếm. Không dùng thống kê này để ra quyết định, đề xuất hay kiểm chứng chiến
 thuật, kể cả khi tất cả các ván đều là `partial`.
+
+## Thử nghiệm riêng
+
+Chỉ khi được phép thử trên ván mới, thêm `--risk-trial` vào lệnh `start`.
+Hai nhóm đều nhận giá mua cao hơn tham chiếu khi bán thẻ đơn, giữ lại ít
+nhất 25% tiền trước khi mua lô và không suy chi phí kiểm định hay thẻ giả.
+Mỗi ván chọn ngẫu nhiên mua thẳng hoặc mặc cả khi mua thẻ đơn có biên dương
+không quá 8%. Giá mới chưa phải giao dịch: nối đúng đề nghị cùng thẻ qua
+`counter_token`, rồi đánh dấu và xác nhận quyết định tiếp theo bằng token mới.
+Xem [quy trình](README.md#optional-risk-trial-and-verified-executions).
+Giữa các ván, `python3 -m iterloop study` đo giao dịch, không chấm chiến
+thuật. Ván thử luôn là `partial`, không dùng `--all-decisions`.

@@ -1,0 +1,207 @@
+"""Synthetic private journals only."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from iterloop import board, journal, study
+from iterloop.__main__ import parser
+from iterloop.policy import BASE, RISK, TRIAL, recommend
+
+
+PROTOCOL = board.parse((Path(__file__).resolve().parents[1] / "iterloop/agent.json").read_bytes())
+EXAMPLES = PROTOCOL["synthetic_only"]["risk_trial"]
+COUNTER = EXAMPLES["counter"]
+LEDGER = dict(profit=1000, sold=750, held=250, other=0)
+
+
+class RiskTests(unittest.TestCase):
+    def advice(self, state):
+        return recommend(state, TRIAL, dict(board.aggregate([]), risk_trial=RISK))
+
+    def test_protocol_and_premium_bid(self):
+        cmd = PROTOCOL["cli"]["commands"]["start"]
+        self.assertTrue(parser().parse_args(cmd["argv"] + cmd["optional_argv"]).risk_trial)
+        self.assertFalse(parser().parse_args(cmd["argv"]).risk_trial)
+        self.assertEqual(PROTOCOL["risk_trial"]["id"], RISK)
+        sale = EXAMPLES["premium_sale"]
+        self.assertEqual(recommend(sale, TRIAL, board.aggregate([]))["action"], "haggle")
+        self.assertEqual(self.advice(sale)["action"], EXAMPLES["expect_action"])
+        self.assertFalse(self.advice(sale)["trigger"])
+        self.assertEqual(self.advice(dict(sale, quote=10000))["action"], "pass")
+        self.assertEqual(self.advice(dict(sale, actions=["pass"]))["action"], "pass")
+        self.assertEqual(self.advice(COUNTER["before"])["action"], "haggle")
+
+    def test_reserve_rounds_up_and_reranks(self):
+        menu = EXAMPLES["wholesale"]
+        self.assertEqual(recommend(menu, BASE, board.aggregate([]))["suggested_choice"], "lot")
+        self.assertEqual(self.advice(menu)["suggested_choice"], EXAMPLES["expect_choice"])
+        self.assertEqual(self.advice(dict(menu, cash=5000))["suggested_choice"], "decline")
+        lot = dict(COUNTER["before"], kind="lot", cash=101, quote=76, reference=100,
+                   actions=["accept", "pass"])
+        self.assertEqual(self.advice(lot)["action"], "pass")
+        self.assertEqual(self.advice(dict(lot, quote=75))["action"], "accept")
+
+    def test_authentication_is_conditional_on_actual_terms(self):
+        card = EXAMPLES["authentication"]
+        self.assertNotIn("suggested_choice", self.advice(card))
+        self.assertEqual(self.advice(card)["analysis"]["max_fake_loss_for_positive_edge"], 11999)
+        with self.assertRaises(ValueError):
+            recommend(card, BASE, board.aggregate([]))
+        terms = dict(card["auth"], fake_loss=6000, failure_cost=300, success_cost=7300, commits=True)
+        def choice(**changes):
+            return self.advice(dict(card, auth={**terms, **changes})).get("suggested_choice")
+        self.assertEqual(choice(), "verify")
+        self.assertEqual(choice(genuine_bps=10000), "buy_unchecked")
+        self.assertEqual(choice(genuine_bps=0), "pass")
+        self.assertIsNone(choice(commits=False))
+        self.assertIsNone(choice(failure_cost=800))
+        self.assertEqual(self.advice(dict(card, cash=7000, auth=terms))["suggested_choice"], "pass")
+        for field in ("fake_loss", "failure_cost", "success_cost", "commits"):
+            partial = {k: v for k, v in terms.items() if k != field}
+            self.assertNotIn("suggested_choice", self.advice(dict(card, auth=partial)))
+        for bad in (dict(genuine_bps=10001), dict(quote=True), dict(fee=-1), dict(name="text"),
+                    dict(success_cost=100), dict(commits=1), dict(genuine_bps=0.8)):
+            with self.assertRaises(ValueError):
+                choice(**bad)
+
+
+class StudyTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.shared = self.home / "board"
+        self.shared.mkdir()
+
+    def start(self, db, arm):
+        with patch("iterloop.journal.secrets.choice", return_value=arm):
+            run = journal.start(db, self.shared, risk_trial=True)
+        self.assertEqual(run["policy"], arm)
+        self.assertIsNone(run["board"]["assignment"])
+        self.assertEqual(journal.status(db)["risk_trial"], RISK)
+        return run["run"]
+
+    def act(self, db, state, intent, result):
+        token = journal.advise(db, state)["pending"]
+        journal.attempt(db, token, intent)
+        return journal.confirm(db, token, result)
+
+    def counter(self, db, outcome="improved"):
+        return self.act(db, COUNTER["before"], COUNTER["intent"],
+                        dict(COUNTER["result"], outcome=outcome))
+
+    def direct(self, db):
+        self.act(db, COUNTER["before"], {"action": "accept"},
+                 dict(COUNTER["settlement"], cash=35400))
+
+    def test_counter_survives_restart_and_only_linked_settlement_scores(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, TRIAL)
+            with self.assertRaises(ValueError):
+                study.evaluate(db)
+            token = self.counter(db)["counter_token"]
+        with journal.journal(self.home) as db:
+            self.assertEqual(journal.status(db)["awaiting_counter"], token)
+            follow = dict(COUNTER["follow"], counter_token=token)
+            for bad in (dict(counter_token="stale"), dict(quote=4600), dict(reference=5100),
+                        dict(day=26), dict(actions=["accept", "pass", "haggle"]), dict(cash=40100),
+                        dict(stock=2), dict(kind="sell"), dict(profit=91)):
+                with self.assertRaises(ValueError):
+                    journal.advise(db, {**follow, **bad})
+            with self.assertRaises(ValueError):
+                journal.advise(db, COUNTER["before"])
+            step = journal.advise(db, follow)
+            self.assertNotEqual(step["pending"], token)
+            journal.attempt(db, step["pending"], COUNTER["follow_intent"])
+            for bad in (dict(cash=35400), dict(stock=3)):
+                with self.assertRaises(ValueError):
+                    journal.confirm(db, step["pending"], {**COUNTER["settlement"], **bad})
+            journal.confirm(db, step["pending"], COUNTER["settlement"])
+            with self.assertRaises(ValueError):
+                journal.advise(db, follow)
+            self.counter(db, "walked")
+            journal.finish(db, self.shared, run, LEDGER)
+            result = study.evaluate(db)
+            self.assertEqual(result["status"], "collect")
+            stats = result["arms"][TRIAL]
+            self.assertEqual(stats["scored"], 1)
+            for name, expected in COUNTER["expect_one_execution"].items():
+                self.assertEqual(stats[name], expected)
+            self.assertEqual(result["observed"]["buy"]["unknown"]["haggle"]["scored"], 2)
+            self.assertNotIn(token, board.encode(result))
+            self.assertNotIn(token, board.encode(board.read_board(self.shared)))
+
+    def test_retained_followed_by_pass_has_no_execution_gain(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, TRIAL)
+            token = self.counter(db, "retained")["counter_token"]
+            follow = dict(COUNTER["follow"], counter_token=token)
+            with self.assertRaises(ValueError):
+                journal.advise(db, follow)
+            self.act(db, dict(follow, quote=4600), {"action": "pass"},
+                     dict(COUNTER["result"], action="pass", outcome="passed"))
+            journal.finish(db, self.shared, run, LEDGER)
+            arm = study.evaluate(db)["arms"][TRIAL]
+            self.assertEqual((arm["passes_after_counter"], arm["price_gain"], arm["walks"]), (1, 0, 0))
+
+    def test_complete_pilot_cannot_become_policy_evidence(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, TRIAL)
+            opening = dict(kind="opening", day=1, cash=40000, stock=3, profit=0)
+            self.act(db, opening, dict(action="review", choice="start"),
+                     dict(action="review", choice="start", outcome="verified", cash=40000, stock=3, profit=0))
+            self.counter(db, "walked")
+            self.act(db, dict(EXAMPLES["premium_sale"], day=700), dict(action="accept"),
+                     dict(action="accept", outcome="settled", cash=30400, stock=2, profit=450))
+            closed = journal.finish(db, self.shared, run, LEDGER, all_decisions=True)
+            self.assertEqual(closed["evidence"], "partial")
+            self.assertTrue(all(closed["coverage"][k] for k in ("opening", "early_trades", "late_trades")))
+            result = study.evaluate(db)
+            self.assertEqual(result["observed"]["sell"]["collector"]["accept"]["execution_edge"], 400)
+            arm = result["arms"][TRIAL]
+            self.assertEqual((arm["walks"], arm["walked_edge"], arm["execution_edge"]), (1, 400, 0))
+        snap = board.aggregate(board.read_board(self.shared))
+        self.assertEqual(snap["arms"], board.aggregate([])["arms"])
+        self.assertEqual(snap["candidates"], [])
+        self.assertEqual(snap["experiment_runs"], 0)
+
+    def test_unsettled_or_excluded_cannot_be_replaced(self):
+        with journal.journal(self.home) as db, patch("iterloop.study.SAMPLE", 1):
+            run = self.start(db, TRIAL)
+            self.counter(db)
+            journal.finish(db, self.shared, run, LEDGER)
+            journal.exclude(db, self.start(db, BASE))
+            run = self.start(db, TRIAL)
+            self.counter(db, "walked")
+            journal.finish(db, self.shared, run, LEDGER)
+            result = study.evaluate(db)
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["arms"][TRIAL]["unscored"], 1)
+            self.assertEqual(result["arms"][TRIAL]["outside_sample"], 1)
+            self.assertEqual(result["arms"][BASE]["excluded"], 1)
+            self.assertIsNone(result["haggle_minus_accept_mean_edge_cents"])
+
+    def test_fixed_sample_first_offer_only_with_gap(self):
+        with journal.journal(self.home) as db:
+            for _ in range(study.SAMPLE):
+                run = self.start(db, BASE)
+                self.direct(db)
+                self.direct(db)
+                journal.finish(db, self.shared, run, LEDGER)
+                run = self.start(db, TRIAL)
+                event = dict(kind="staff", day=18, cash=40000, stock=3, profit=90)
+                token = journal.advise(db, event)["pending"]
+                journal.attempt(db, token, dict(action="review", choice="decline"))
+                step = journal.advance(db, token, dict(new_event=True, no_cost=True, delivered=0,
+                                                       next=COUNTER["before"]))
+                journal.attempt(db, step["pending"], COUNTER["intent"])
+                journal.confirm(db, step["pending"], dict(COUNTER["result"], outcome="walked"))
+                journal.finish(db, self.shared, run, LEDGER)
+            result = study.evaluate(db)
+            self.assertEqual(result["status"], "descriptive_only")
+            self.assertEqual(result["haggle_minus_accept_mean_edge_cents"], -400)
+            self.assertFalse(result["policy_credit"])
+            self.assertEqual(result["arms"][BASE]["scored"], study.SAMPLE)
+            self.assertEqual(result["observed"]["buy"]["unknown"]["accept"]["scored"], 2 * study.SAMPLE)

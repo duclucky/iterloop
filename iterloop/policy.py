@@ -2,6 +2,7 @@
 
 BASE = "direct-v1"
 TRIAL = "counter-v1"
+RISK = "reserve-v1"
 POLICIES = (BASE, TRIAL)
 TARGET = 1_000_000
 LIMIT = 1_000_000_000
@@ -75,7 +76,67 @@ def event_exposed(state, choice):
     return len(feasible) >= 2 and choice in feasible
 
 
-def bundle_choice(state):
+def reserve(cash):
+    return (cash + 3) // 4
+
+
+def authentication(state):
+    terms = state["auth"]
+    required = ("quote", "reference", "genuine_bps", "fee", "real_price")
+    optional = ("fake_loss", "failure_cost", "success_cost", "commits")
+    require(type(terms) is dict, "expected authentication terms")
+    fields(terms, required + tuple(k for k in optional if k in terms))
+    for k in ("quote", "reference", "real_price"):
+        integer(terms[k], 1)
+    integer(terms["fee"])
+    for k in ("fake_loss", "failure_cost", "success_cost"):
+        if k in terms:
+            integer(terms[k])
+    if "commits" in terms:
+        require(type(terms["commits"]) is bool, "expected explicit purchase commitment")
+    if "success_cost" in terms:
+        require(terms["success_cost"] >= max(terms["fee"], terms["real_price"]),
+                "successful purchase total below displayed costs")
+    p = terms["genuine_bps"]
+    integer(p, 0, 10000)
+    budget = state["cash"] - reserve(state["cash"])
+    genuine_edge = terms["reference"] - terms["quote"]
+    analysis = {
+        "spend_limit": budget,
+        "unchecked_genuine_edge": genuine_edge,
+        "unchecked_cash_left": state["cash"] - terms["quote"],
+        "check_fee_cash_left": state["cash"] - terms["fee"],
+        "reference_minus_real_price": terms["reference"] - terms["real_price"],
+        "unchecked_positive_if": {"loss_multiplier": 10000 - p, "strictly_below": p * genuine_edge},
+    }
+    if p < 10000 and p * genuine_edge > 0:
+        analysis["max_fake_loss_for_positive_edge"] = (p * genuine_edge - 1) // (10000 - p)
+    feasible = state.get("feasible", [])
+    if "pass" not in feasible:
+        return analysis, None
+    scores = {"pass": 0}
+    if "buy_unchecked" in feasible:
+        if "fake_loss" not in terms:
+            return analysis, None
+        loss = terms["fake_loss"]
+        if max(terms["quote"], loss) <= budget:
+            scores["buy_unchecked"] = p * genuine_edge - (10000 - p) * loss
+    if "verify" in feasible:
+        if (terms.get("commits") is not True or "success_cost" not in terms
+                or "failure_cost" not in terms):
+            return analysis, None
+        cost, loss = terms["success_cost"], terms["failure_cost"]
+        if max(cost, loss) <= budget:
+            scores["verify"] = p * (terms["reference"] - cost) - (10000 - p) * loss
+    analysis["edge_x10000"] = scores
+    best = max(scores.values())
+    winners = [k for k, score in scores.items() if score == best]
+    if best == 0:
+        return analysis, "pass"
+    return analysis, winners[0] if len(winners) == 1 else None
+
+
+def bundle_choice(state, floor=0):
     kind, offers = state["kind"], state["offers"]
     fallback = CHOICES[kind][-1]
     feasible = state.get("feasible", [])
@@ -89,7 +150,7 @@ def bundle_choice(state):
         price, mark, quantity = offer["quote"], offer["reference"], offer["quantity"]
         if kind == "wholesale":
             require(code != "best_two" or quantity == 2, "expected exactly two cards")
-            if price <= state["cash"]:
+            if price <= state["cash"] - floor:
                 edges[code] = mark - price
         else:
             require(quantity <= state["stock"], "not enough stock for set")
@@ -106,7 +167,7 @@ def bundle_choice(state):
     return winners[0] if len(winners) == 1 else None
 
 
-def observe(state):
+def observe(state, *, risk=False):
     """Validate one observation and return any unambiguous bundle choice."""
     require(type(state) is dict, "expected an observation")
     keys = ("day", "cash", "stock", "profit", "kind")
@@ -119,6 +180,8 @@ def observe(state):
         keys += ("feasible",)
     if state.get("kind") in BUNDLES and "offers" in state:
         keys += ("offers",)
+    if risk and state.get("kind") == "authentication" and "auth" in state:
+        keys += ("auth",)
     if state.get("kind") in ("buy", "sell") and "customer_type" in state:
         require(state["customer_type"] in CUSTOMERS, "unknown customer category")
         keys += ("customer_type",)
@@ -129,7 +192,7 @@ def observe(state):
     integer(state["profit"], -LIMIT)
     if manual:
         if "offers" in state:
-            return bundle_choice(state)
+            return bundle_choice(state, reserve(state["cash"]) if risk else 0)
         return
     integer(state["quote"], 1)
     integer(state["reference"], 1)
@@ -145,9 +208,11 @@ def observe(state):
 
 
 def recommend(state, policy, snapshot):
-    bundle = observe(state)
+    risk = snapshot.get("risk_trial") == RISK
+    bundle = observe(state, risk=risk)
     require(policy in POLICIES, "unknown policy")
     trial = snapshot.get("assignment")
+    require(not (risk and trial), "cannot mix risk and discovery trials")
     change = None
     if trial and trial["arm"] == "candidate" and trial["rule"]["kind"] == state["kind"]:
         change = trial["rule"]["choice"]
@@ -160,6 +225,16 @@ def recommend(state, policy, snapshot):
         if bundle:
             advice["suggested_choice"] = bundle
             advice["reason"] = "Largest positive executable net edge, or no trade if none."
+        if risk and state["kind"] == "wholesale":
+            advice["reserve"] = reserve(state["cash"])
+            advice["reason"] = "Keep the cash reserve. Compare only known total edges above zero."
+        if "auth" in state:
+            advice["analysis"], choice = authentication(state)
+            if choice:
+                advice["suggested_choice"] = choice
+                advice["reason"] = "Best positive expected reference edge within reserve, else pass."
+            else:
+                advice["reason"] = "Review uncertain terms or tied alternatives; never infer authenticity."
         return advice
     kind, price, mark = state["kind"], state["quote"], state["reference"]
     buying = kind in ("buy", "lot")
@@ -168,6 +243,8 @@ def recommend(state, policy, snapshot):
     enabled = state["actions"]
     if not affordable:
         action, reason = "pass", "insufficient cash"
+    elif risk and kind == "lot" and state["cash"] - price < reserve(state["cash"]):
+        action, reason = "pass", "lot breaks the cash reserve"
     elif "accept" not in enabled:
         action, reason = "pass", "direct trade unavailable"
     elif edge <= 0:
@@ -177,6 +254,9 @@ def recommend(state, policy, snapshot):
 
     # The two arms differ only on thin, already-favorable single-card quotes.
     trigger = action == "accept" and "haggle" in enabled and edge * 100 <= mark * 8
+    if trigger and risk and kind == "sell":
+        trigger = False
+        reason = "protect an executable premium bid rather than risk a walk"
     other = action
     if trigger:
         if (change or ("haggle" if policy == TRIAL else "accept")) == "haggle":
