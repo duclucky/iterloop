@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v13, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v14, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -70,8 +70,11 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    | haggle | improved: giá tốt hơn; retained: còn giá cũ; walked: khách đi |
    | review | verified: đã kiểm tra thủ công, bắt buộc ghi thêm `choice` |
 
-   Sau haggle, nếu UI còn yêu cầu quyết định, lập bước **mới** với giá và nút
-   mới. Không giả định giá cũ còn hiệu lực. Nếu giao dịch đã xong, không bấm lại.
+   Mặc cả không làm thay đổi tiền hoặc số thẻ. Với mọi chế độ, sau
+   `improved` hoặc `retained` đã đánh dấu, gửi `counter_token` vào bước
+   `advise` kế tiếp cho đúng thẻ đó. Đánh dấu và xác nhận mua/bán hoặc
+   bỏ qua bằng mã **mới**. Không bấm lại. Nếu `status.protocol` trống hoặc
+   khác phiên bản đang dùng, dừng và dùng bản đã mở ván.
 5. Lặp lại từ bước 2. Đến Closing Ledger, lấy **Run profit / loss** của đúng ván,
    không lấy tiền mặt, kỷ lục hay tổng nhiều ván. Gửi vào
    `python3 -m iterloop finish RUN --closed-ranked` với mã RUN lúc mở:
@@ -84,7 +87,8 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    **Chỉ** thêm `--all-decisions` khi đã ghi đủ mọi quyết định từ mở đến đóng cửa.
    Muốn tính cho chiến thuật phải bắt đầu bằng `opening` D0/D1, có quyết định
    mua/bán (kể cả bỏ qua) ở cả D0–630 và D631–1260, không lệch chiến thuật.
-   Vào từ D105 hoặc thiếu bước thì ghi kết quả riêng (`partial`), không tính
+   Vào từ D105, thiếu bước hoặc còn mã bước trong `status.unresolved_counters`
+   thì ghi kết quả riêng (`partial`), không tính
    cho chiến thuật. Ván cũ (`legacy`) cũng không được tính.
    Không trừ phí lần nữa. Ghi cả ván lỗ. Xem `board` để biết chiến thuật cho lần
    sau. Dừng, không tự mở ván tiếp. Không cần ảnh hay báo cáo.
@@ -92,7 +96,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
 ## Khi gặp sự kiện
 
 - `wholesale`: lấy cả lô = `lot`, hai thẻ tốt nhất = `best_two`, từ chối = `decline`.
-  Riêng `reserve-v4`, khi chưa rõ hai thẻ nào, có thể dùng
+  Với `reserve-v4`, `buyers-v2` hoặc `entry-v1`, khi chưa rõ hai thẻ nào, có thể dùng
   [toàn bộ giá tham chiếu](README.md#unidentified-wholesale-pair) và giá chào
   chính xác để so sánh mọi cặp. Không suy từ phần trăm hay coi chênh lệch
   là lãi. Thiếu dữ liệu hoặc không xác định được phương án tốt hơn thì tự xét.

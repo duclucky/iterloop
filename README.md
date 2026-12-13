@@ -35,8 +35,8 @@ Give a new browser-capable agent this first task:
 
 ## One board, independent decisions
 
-Each agent keeps a private SQLite journal. Only a closed, attested run produces
-a small anonymous summary. Agents do not message each other or feed untrusted
+Each agent keeps a private SQLite journal. Closing a verified ledger produces
+a small anonymous summary, even for a partial run. Agents do not message each other or feed untrusted
 free text into the policy. Each new run freezes a revision of the aggregate;
 each decision retrieves its matching context from that revision. No mid-run
 updates, model downloads, automatic code edits or automated clicks.
@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v13, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v14, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -71,6 +71,14 @@ not a click or result. Only a fresh success in that uninterrupted sequence
 can precede a single input. Never re-use the response after a restart.
 The CLI does not see or control the UI. Older clients can still confirm
 unmarked steps, so a missing marker never proves it is safe to act.
+
+**Counters in every mode.** Cash and stock must not move on Haggle, even
+when the quote improves. After a marked `improved` or `retained` result,
+use `confirm.counter_token` (also `status.awaiting_counter`) on the very
+next `advise` for that same card. Check day, side, reference and post-counter
+totals. Only Accept and Pass may remain. Mark and confirm that choice
+separately with its new token. Never link unrelated offers or repeat Haggle.
+An explicit walk needs no second decision.
 
 **If the screen stays the same after a click, stop all UI input.** Do not
 retry, refresh, choose another action or assume the click failed.
@@ -163,6 +171,10 @@ affects strategy metrics, promotion and decision context. Eligibility requires:
   D631–1260. Manual reviews do not count as trade decisions.
 - Following the pinned policy and attesting uninterrupted logging with
   `finish RUN --closed-ranked --all-decisions`.
+- No outstanding receipts, gaps or `status.unresolved_counters`. This last
+  list identifies improved or retained quotes missing a linked, marked
+  and confirmed decision. A missing link forces partial coverage on new
+  runs even with the flag. Never reconstruct a marker after the fact.
 
 These checks cannot prove continuity. Never backfill the opening. If joining
 at D105, missing observations or uncertain, omit `--all-decisions`. Late starts
@@ -185,7 +197,8 @@ If all runs are partial, **no policy has been validated**.
 
 Upgrade all agents before sharing new results. Existing v1 summaries and runs
 started under v1 stay readable as `legacy`, never eligible. No old files are
-rewritten. Eligible v2 records can seed proposals but cannot count as tests
+rewritten. Use the original release if an active journal's `status.protocol`
+is absent or differs from `instructions.protocol`. Eligible v2 records can seed proposals but cannot count as tests
 of new rules. V3 trial records remain readable. Finish in-progress runs with
 their original format; `status.schema` identifies it. Older clients cannot
 read v4 summaries. No old generic event is reclassified.
@@ -220,7 +233,9 @@ the full reference. Synthetic observations:
            "half":{"quote":21000,"reference":20000,"quantity":3}}}
 ```
 
-Include every feasible trade and the no-trade code. If only the no-trade
+Include every feasible trade and the no-trade code. Check at least one cent
+of reference per card, including each additional card beyond the subset.
+Equal card counts require equal references, not equal payouts. If only the no-trade
 code is feasible, use `"offers":{}` to suggest that code. With exact totals
 the adviser suggests the largest positive net edge against reference
 or no trade if none. Positive ties need review. If a full-set menu lists
@@ -460,7 +475,7 @@ and stock. Never replay or infer links from adjacency. See
 New trials use `reserve-v4`. Finish active runs on their original client.
 Use `python3 -m iterloop study --trial reserve-v3` (or `reserve-v1`, `reserve-v2`)
 for earlier arms. Each version has its own fixed sample; do not pool them.
-`observed` describes thin offers across closed v4 runs except both buyer trials, including partial
+`observed` describes thin offers across closed v4 runs except buyer and entry trials, including partial
 ones, by side, visible category and actual action. It does not recover
 missing historical links. The prospective `arms` use at most the **first**
 qualifying buy per trial run to avoid treating repeated choices as independent.

@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 from uuid import uuid4
 
-from . import board
+from . import PROTOCOL, board
 from .board import encode, parse
 from .policy import BASE, BUNDLES, BUYERS, BUYERS_V1, BUYER_ARMS, CAPITAL_TRIALS, CHOICES, EXIT_TRIALS
 from .policy import ENTRY, ENTRY_ARMS, FREE_REFUSALS, LIMIT, RISK, TARGET, TRIAL
@@ -86,15 +86,24 @@ def last(db, run):
 
 
 def unresolved(db, run):
-    receipts, gaps = [], []
+    receipts, gaps, counters = [], [], []
+    awaiting = None
     rows = db.execute("SELECT * FROM steps WHERE run=? AND pending=0 ORDER BY seq", (run["id"],))
     for row in rows:
         entry = parse(row["entry"])
+        if awaiting is not None:
+            if entry.get("counter_step") != awaiting or "attempt" not in entry:
+                counters.append(awaiting)
+            awaiting = None
+        if entry.get("after", {}).get("outcome") in ("improved", "retained"):
+            awaiting = row["seq"]
         if "gap" in entry:
             gaps.append({"step": row["seq"], "kind": entry["before"]["kind"], **entry["gap"]})
         elif entry["after"].get("delayed") and "receipt" not in entry:
             receipts.append({"token": row["token"], "step": row["seq"], "day": row["day"]})
-    return receipts, gaps
+    if awaiting is not None:
+        counters.append(awaiting)
+    return receipts, gaps, counters
 
 
 def counter_open(entry):
@@ -118,10 +127,12 @@ def status(db):
     if step and step["pending"] and entry["before"]["kind"] in CHOICES:
         # A pending v1 review predates choice codes; retain its original token.
         entry["advice"].setdefault("choice_codes", CHOICES[entry["before"]["kind"]])
-    receipts, gaps = unresolved(db, run)
+    receipts, gaps, counters = unresolved(db, run)
     return {
         "active": True, "run": run["id"], "policy": run["policy"],
         "schema": snap.get("schema", board.LEGACY),
+        "protocol": snap.get("protocol"),
+        "unresolved_counters": counters,
         "awaiting_receipts": receipts, "unverified_steps": gaps,
         "awaiting_counter": step["token"] if entry and linkable_counter(snap, entry) else None,
         "assignment": snap.get("assignment"),
@@ -139,6 +150,7 @@ def start(db, shared, *, risk_trial=False, buyer_trial=False, entry_trial=False)
     require(sum((buyer_trial, risk_trial, entry_trial)) <= 1, "choose just one trial")
     require(not active(db), "run already active; check status")
     snap = board.aggregate(board.read_board(shared), include_diagnostics=False)
+    snap["protocol"] = PROTOCOL
     run_id = uuid4().hex
     if entry_trial:
         policy = BASE
@@ -186,7 +198,7 @@ def advise(db, state):
                 terms.get(k) == before.get("exit", {}).get(k) for k in ("lot_card", "hold_value")
             ), "preserve the same card and holding evidence through a counter")
         return _reserve(db, run, step, state, counter_step=step["seq"])
-    require(not snapshot.get("risk_trial") or not linkable_counter(snapshot, previous),
+    require(not linkable_counter(snapshot, previous),
             "link the verified follow-up with counter_token")
     require(not (snapshot.get("risk_trial") == ENTRY and counter_open(previous)
                  and previous["before"]["kind"] == "buy"),
@@ -376,8 +388,6 @@ def confirm(db, token, result):
         for price in prices:
             integer(price)
         require(sum(prices) == -effect["delta_cash"], "Lot prices must reconcile to the debit")
-    if snapshot.get("risk_trial") and result["outcome"] in ("improved", "retained"):
-        require(counter_open(entry), "expected unchanged totals and a separate decision")
     db.execute("UPDATE steps SET entry=?, pending=0 WHERE run=? AND seq=?",
                (encode(entry), step["run"], step["seq"]))
     if linkable_counter(snapshot, entry):
@@ -426,10 +436,14 @@ def finish(db, shared, run_id, ledger, *, all_decisions=False):
     entries = db.execute("SELECT entry FROM steps WHERE run=? ORDER BY seq", (run_id,))
     # Existing journals must retry publication with the original wire format.
     schema = snapshot.get("schema", board.LEGACY)
+    attested = all_decisions and not risk_trial
+    if attested and schema == board.SCHEMA and "protocol" in snapshot:
+        _, _, counters = unresolved(db, run)
+        attested = not counters
     # Neither arm is the standard parent strategy, even with complete observation.
     row = board.summarize(run_id, run["policy"], ledger["profit"],
                           (parse(entry[0]) for entry in entries),
-                          attested=all_decisions and not risk_trial, schema=schema,
+                          attested=attested, schema=schema,
                           parent_policy=risk_trial not in EXIT_TRIALS,
                           assignment=snapshot.get("assignment"))
     # The local transaction may be retried after a crash; publication is immutable.

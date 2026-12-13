@@ -169,13 +169,27 @@ class PolicyTests(unittest.TestCase):
                      feasible=["best_two", "decline"],
                      offers={"best_two": dict(quantity=2, quote=600, reference=700)})
         self.assertEqual(recommend(state, BASE, board.aggregate([]))["suggested_choice"], "decline")
-        for offer in (dict(quantity=1), dict(quote=True), dict(reference=0), dict(name="unexpected")):
+        for offer in (dict(quantity=1), dict(quote=True), dict(reference=0), dict(reference=1),
+                      dict(name="unexpected")):
             bad = dict(state, offers={"best_two": {**state["offers"]["best_two"], **offer}})
             with self.assertRaises(ValueError):
                 recommend(bad, BASE, board.aggregate([]))
         with self.assertRaises(ValueError):
             recommend(dict(state, kind="full_set", feasible=["half", "keep"],
                            offers={"half": state["offers"]["best_two"]}), BASE, board.aggregate([]))
+
+    def test_subset_reference_must_reconcile_before_comparing_prices(self):
+        for kind, codes in (("wholesale", ["lot", "best_two", "decline"]),
+                            ("full_set", ["all", "half", "keep"])):
+            state = dict(day=1, stock=6, cash=5000, profit=0, kind=kind, feasible=codes)
+            for count, reference in ((1, 900), (2, 999), (2, 1001), (3, 1000), (4, 1001)):
+                offers = {codes[0]: dict(quantity=count, quote=900, reference=reference),
+                          codes[1]: dict(quantity=2, quote=850, reference=1000)}
+                with self.subTest(kind=kind, count=count, reference=reference), self.assertRaises(ValueError):
+                    recommend(dict(state, offers=offers), BASE, board.aggregate([]))
+            for count, reference in ((2, 1000), (4, 1002)):
+                offers[codes[0]] = dict(quantity=count, quote=900, reference=reference)
+                recommend(dict(state, offers=offers), BASE, board.aggregate([]))
 
     def test_categories_never_change_bargaining_defaults(self):
         for customer in ("student", "collector", "old_collector", "dealer", "unknown"):
@@ -464,7 +478,8 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(recommend(dict(OFFER, actions=["accept", "pass"]), parent, snap)["action"],
                              "accept")
             decision = recommend(OFFER, parent, snap)
-            result = dict(BOUGHT, action="haggle", outcome="improved")
+            result = dict(BOUGHT, action="haggle", outcome="improved", cash=OFFER["cash"],
+                          stock=OFFER["stock"])
             entry = dict(before=OFFER, advice=decision, after=result, effect=verify(OFFER, decision, result))
             summary = board.summarize(row(0)["run"], parent, 0, [entry], assignment=snap["assignment"])
             self.assertEqual(summary["experiment"]["exposures"], int(change == buy))
@@ -896,6 +911,67 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(snapshot["by_kind"]["investor"][run["policy"]]["choices"],
                          {"decline": 1})
 
+    def test_standard_counter_requires_unchanged_balances_before_linking(self):
+        with journal.journal(self.home) as db:
+            journal.start(db, self.shared)
+            for kind in ("buy", "sell"):
+                for outcome in ("improved", "retained", "walked"):
+                    token = journal.advise(db, dict(OFFER, kind=kind))["pending"]
+                    journal.attempt(db, token, dict(action="haggle"))
+                    result = dict(action="haggle", outcome=outcome, cash=50000, stock=2, profit=0)
+                    for changes in (dict(cash=49999), dict(stock=3), dict(cash=40500, stock=3)):
+                        with self.assertRaises(ValueError):
+                            journal.confirm(db, token, dict(result, **changes))
+                        self.assertEqual(journal.status(db)["pending"], token)
+                    journal.confirm(db, token, dict(result, outcome="walked"))
+                    self.assertEqual(journal.status(db)["unresolved_counters"], [])
+
+    def test_only_complete_marked_counter_chains_get_policy_credit(self):
+        with patch("iterloop.board.assign", return_value=TRIAL):
+            for case in ("unmarked", "missing", "unmarked_follow", "complete"):
+                with self.subTest(case=case), journal.journal(self.home) as db:
+                    run = journal.start(db, self.shared)
+                    opening = dict(day=1, kind="opening", stock=2, cash=50000, profit=0)
+                    start = journal.advise(db, opening)["pending"]
+                    journal.attempt(db, start, dict(action="review", choice="start"))
+                    journal.confirm(db, start, dict(HELD, choice="start"))
+                    early = journal.advise(db, dict(OFFER, day=10, profit=0, actions=["pass"]))
+                    journal.attempt(db, early["pending"], dict(action="pass"))
+                    journal.confirm(db, early["pending"], dict(action="pass", outcome="passed",
+                                                               stock=2, cash=50000, profit=0))
+                    token = journal.advise(db, dict(OFFER, day=700, profit=0))["pending"]
+                    if case != "unmarked":
+                        journal.attempt(db, token, dict(action="haggle"))
+                    journal.confirm(db, token, dict(action="haggle", outcome="retained",
+                                                    stock=2, cash=50000, profit=0))
+                with journal.journal(self.home) as db:
+                    status = journal.status(db)
+                    self.assertEqual(status["unresolved_counters"], [3])
+                    follow = dict(OFFER, day=700, profit=0, actions=["accept", "pass"])
+                    if case != "unmarked":
+                        self.assertEqual(status["awaiting_counter"], token)
+                        with self.assertRaises(ValueError):
+                            journal.advise(db, follow)
+                        follow["counter_token"] = token
+                    if case in ("unmarked_follow", "complete"):
+                        pending = journal.advise(db, follow)["pending"]
+                        if case == "complete":
+                            journal.attempt(db, pending, dict(action="accept"))
+                        journal.confirm(db, pending, BOUGHT)
+                    if case == "unmarked":
+                        pending = journal.advise(db, dict(OFFER, day=710, actions=["pass"]))["pending"]
+                        journal.attempt(db, pending, dict(action="pass"))
+                        journal.confirm(db, pending, dict(action="pass", outcome="passed",
+                                                          stock=2, cash=50000, profit=0))
+                    self.assertEqual(journal.status(db)["unresolved_counters"],
+                                     [] if case == "complete" else [3])
+                    closed = journal.finish(db, self.shared, run["run"], CLOSE, all_decisions=True)
+                    self.assertEqual(closed["coverage"]["attested"], case == "complete")
+                    self.assertEqual(closed["eligible_for_policy"], case == "complete")
+        snapshot = board.aggregate(board.read_board(self.shared))
+        self.assertEqual(snapshot["evidence"]["eligible"], 1)
+        self.assertEqual(snapshot["evidence"]["partial"], 3)
+
     def test_outcomes_grouped_by_side_category_and_policy(self):
         with journal.journal(self.home) as db, patch("iterloop.board.assign", return_value=TRIAL):
             start = journal.start(db, self.shared)
@@ -906,8 +982,16 @@ class JournalTests(unittest.TestCase):
                                    (dict(OFFER, kind="sell", customer_type="dealer",
                                          quote=10500, day=700), "walked")):
                 step = journal.advise(db, state)
+                journal.attempt(db, step["pending"], dict(action="haggle"))
                 journal.confirm(db, step["pending"], dict(action="haggle", outcome=outcome,
                                                            cash=50000, stock=2, profit=0))
+                if outcome != "walked":
+                    price = state["quote"] - int(outcome == "improved")
+                    linked = dict(state, actions=["accept", "pass"], quote=price,
+                                  counter_token=step["pending"], profit=0)
+                    pending = journal.advise(db, linked)["pending"]
+                    journal.attempt(db, pending, dict(action="accept"))
+                    journal.confirm(db, pending, dict(BOUGHT, cash=50000 - price))
             journal.finish(db, self.shared, start["run"], CLOSE, all_decisions=True)
         rows = board.read_board(self.shared)
         snap = board.aggregate(rows)
