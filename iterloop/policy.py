@@ -4,8 +4,11 @@ BASE = "direct-v1"
 TRIAL = "counter-v1"
 RISK_V1 = "reserve-v1"
 RISK_V2 = "reserve-v2"
-RISK = "reserve-v3"
-RISK_TRIALS = (RISK_V1, RISK_V2, RISK)
+RISK_V3 = "reserve-v3"
+RISK = "reserve-v4"
+EXIT_TRIALS = (RISK_V3, RISK)
+RISK_TRIALS = (RISK_V1, RISK_V2, *EXIT_TRIALS)
+LATE_START = 841
 POLICIES = (BASE, TRIAL)
 TARGET = 1_000_000
 LIMIT = 1_000_000_000
@@ -220,10 +223,10 @@ def observe(state, *, version=None):
         keys += ("feasible",)
     if state.get("kind") in BUNDLES and "offers" in state:
         keys += ("offers",)
-        if version in (RISK_V2, RISK) and state["kind"] == "wholesale" and "pool_references" in state:
+        if version in (RISK_V2, *EXIT_TRIALS) and state["kind"] == "wholesale" and "pool_references" in state:
             keys += ("pool_references",)
     risk = version in RISK_TRIALS
-    if version == RISK and state.get("kind") == "sell" and "exit" in state:
+    if version in EXIT_TRIALS and state.get("kind") == "sell" and "exit" in state:
         keys += ("exit",)
         terms = state["exit"]
         require(type(terms) is dict and terms.keys() <= {"hold_value", "free_counter", "lot_card"},
@@ -288,12 +291,37 @@ def exit_choice(state):
     return "pass", "bid does not beat the supported hold value", analysis
 
 
-def recommend(state, policy, snapshot):
+def late_allocation(state, bounds, used):
+    """Release at most half the ordinary reserve for a clearly stronger full lot."""
+    cash = state["cash"]
+    menu = state["kind"] == "wholesale"
+    lot = state["offers"]["lot"] if menu else state
+    if bounds:
+        spread = bounds["lot"]["min_spread"]
+        rival = bounds.get("best_two", {}).get("max_spread", 0)
+    else:
+        spread = lot["reference"] - lot["quote"]
+        pair = state.get("offers", {}).get("best_two")
+        rival = pair["reference"] - pair["quote"] if pair else 0
+    remaining = cash - lot["quote"]
+    release = max(0, reserve(cash) - remaining)
+    floor = (cash + 7) // 8
+    advantage = spread - max(0, rival)
+    eligible = (not used and (menu or "accept" in state["actions"])
+                and release > 0 and remaining >= floor
+                and spread * 5 >= lot["quote"] and advantage > release)
+    return dict(standard_reserve=reserve(cash), minimum_cash=floor, quoted_cash_left=remaining,
+                lot_spread=spread, rival_ceiling=max(0, rival), needed_release=release,
+                already_used=used, exception=eligible)
+
+
+def recommend(state, policy, snapshot, *, release_used=False):
     risk = snapshot.get("risk_trial") in RISK_TRIALS
     bundle = observe(state, version=snapshot.get("risk_trial"))
     require(policy in POLICIES, "unknown policy")
     trial = snapshot.get("assignment")
     require(not (risk and trial), "cannot mix risk and discovery trials")
+    late = snapshot.get("risk_trial") == RISK and state["day"] >= LATE_START
     change = None
     if trial and trial["arm"] == "candidate" and trial["rule"]["kind"] == state["kind"]:
         change = trial["rule"]["choice"]
@@ -318,6 +346,16 @@ def recommend(state, policy, snapshot):
                                         "Strictly highest positive quoted spread within reserve for every pair; not profit.")
                 else:
                     advice["reason"] = "Review: no strict positive spread winner across all possible pairs."
+            if late and "lot" in state.get("offers", {}):
+                capital = late_allocation(state, advice.get("quoted_spreads"), release_used)
+                capital["standard_choice"] = advice.get("suggested_choice")
+                advice["capital"] = capital
+                if capital["exception"]:
+                    advice["suggested_choice"] = "lot"
+                    advice["reason"] = "One late reserve exception: extra quoted spread exceeds cash released."
+                    advice["reserve"] = capital["minimum_cash"]
+                    if "quoted_spreads" in advice:
+                        advice["quoted_spreads"]["lot"]["within_reserve"] = True
         if "auth" in state:
             advice["analysis"], choice = authentication(state)
             if choice:
@@ -331,11 +369,14 @@ def recommend(state, policy, snapshot):
     edge = mark - price if buying else price - mark
     affordable = not buying or state["cash"] >= price
     enabled = state["actions"]
+    capital = late_allocation(state, None, release_used) if late and kind == "lot" else None
     exit_analysis = None
-    if snapshot.get("risk_trial") == RISK and kind == "sell":
+    if snapshot.get("risk_trial") in EXIT_TRIALS and kind == "sell":
         action, reason, exit_analysis = exit_choice(state)
     elif not affordable:
         action, reason = "pass", "insufficient cash"
+    elif capital and capital["exception"]:
+        action, reason = "accept", "one late reserve exception for a large quoted spread"
     elif risk and kind == "lot" and state["cash"] - price < reserve(state["cash"]):
         action, reason = "pass", "lot breaks the cash reserve"
     elif "accept" not in enabled:
@@ -363,6 +404,9 @@ def recommend(state, policy, snapshot):
     }
     if exit_analysis is not None:
         advice["exit_analysis"] = exit_analysis
+    if capital:
+        capital["standard_choice"] = "pass" if capital["exception"] else action
+        advice["capital"] = capital
     if kind in ("buy", "sell"):
         customer = state.get("customer_type", "unknown")
         advice["negotiations"] = {

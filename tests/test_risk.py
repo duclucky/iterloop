@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from iterloop import board, journal, study
 from iterloop.__main__ import execute, parser
-from iterloop.policy import BASE, RISK, RISK_V1, RISK_V2, TRIAL, recommend
+from iterloop.policy import BASE, RISK, RISK_V1, RISK_V2, RISK_V3, TRIAL, recommend
 
 
 PROTOCOL = board.parse((Path(__file__).resolve().parents[1] / "iterloop/agent.json").read_bytes())
@@ -16,6 +16,7 @@ EXAMPLES = PROTOCOL["synthetic_only"]["risk_trial"]
 COUNTER = EXAMPLES["counter"]
 PAIR = EXAMPLES["unidentified_pair"]
 EXIT = EXAMPLES["exit"]
+LATE = EXAMPLES["late_lot"]
 LEDGER = dict(profit=1000, sold=750, held=250, other=0)
 
 
@@ -74,6 +75,48 @@ class RiskTests(unittest.TestCase):
                    actions=["accept", "pass"])
         self.assertEqual(self.advice(lot)["action"], "pass")
         self.assertEqual(self.advice(dict(lot, quote=75))["action"], "accept")
+
+    def test_late_single_lot_hard_floor_and_spread_boundaries(self):
+        lot = dict(EXIT["purchase"], day=841, cash=800, quote=700, reference=840)
+        advice = self.advice(lot)
+        self.assertEqual(advice["action"], "accept")
+        self.assertEqual(advice["capital"]["standard_choice"], "pass")
+        for change in (dict(day=840), dict(cash=799), dict(reference=839),
+                       dict(quote=701, reference=950), dict(actions=["pass"])):
+            self.assertEqual(self.advice({**lot, **change})["action"], "pass")
+        self.assertEqual(self.advice(dict(lot, cash=801))["capital"]["minimum_cash"], 101)
+        for version in (RISK_V1, RISK_V2, RISK_V3):
+            prior = recommend(lot, BASE, dict(board.aggregate([]), risk_trial=version))
+            self.assertEqual(prior["action"], "pass")
+            self.assertNotIn("capital", prior)
+        standard = recommend(lot, BASE, board.aggregate([]))
+        self.assertEqual(standard["action"], "accept")
+        self.assertNotIn("capital", standard)
+
+    def test_late_menu_requires_strict_incremental_advantage(self):
+        before = LATE["before"]
+        advice = self.advice(before)
+        self.assertEqual(advice["suggested_choice"], "lot")
+        self.assertEqual(advice["reserve"], 5000)
+        self.assertTrue(advice["quoted_spreads"]["lot"]["within_reserve"])
+        capital = advice["capital"]
+        self.assertEqual(capital["standard_choice"], "best_two")
+        self.assertEqual((capital["lot_spread"], capital["rival_ceiling"]), (7200, 2600))
+        self.assertEqual(capital["needed_release"], 3600)
+        self.assertEqual(self.advice(dict(before, day=840))["suggested_choice"], "best_two")
+        for price, expected in ((17399, "best_two"), (17400, "best_two"), (17401, "lot")):
+            offers = dict(before["offers"], best_two=dict(quantity=2, quote=price))
+            self.assertEqual(self.advice(dict(before, offers=offers))["suggested_choice"], expected)
+            exact = {k: v for k, v in before.items() if k != "pool_references"}
+            exact["offers"] = {k: dict(v, reference=40800 if k == "lot" else 21000)
+                               for k, v in offers.items()}
+            self.assertEqual(self.advice(exact)["suggested_choice"], expected)
+        pair = dict(before, feasible=["best_two", "decline"], cash=22000,
+                    offers={"best_two": before["offers"]["best_two"]})
+        self.assertEqual(self.advice(pair)["suggested_choice"], "decline")
+        self.assertNotIn("capital", self.advice(pair))
+        missing = {k: v for k, v in before.items() if k not in ("pool_references", "offers")}
+        self.assertNotIn("suggested_choice", self.advice(missing))
 
     def test_wholesale_prices_do_not_identify_a_pair(self):
         state = PAIR["before"]
@@ -303,6 +346,80 @@ class StudyTests(unittest.TestCase):
             self.assertEqual(journal.finish(db, self.shared, run, LEDGER)["evidence"], "partial")
             self.assertEqual(study.evaluate(db)["arms"][TRIAL]["scored"], 0)
             self.assertNotIn("pool_references", board.encode(board.read_board(self.shared)))
+
+    def test_late_exception_consumed_once_and_immediate_estimate_stays_private(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, BASE)
+            self.act(db, LATE["before"], LATE["intent"], LATE["result"])
+        with journal.journal(self.home) as db:
+            later = dict(EXIT["purchase"], day=1100, cash=6400, stock=12,
+                         profit=8660, quote=5500, reference=8000)
+            fresh = recommend(later, BASE, dict(board.aggregate([]), risk_trial=RISK))
+            self.assertEqual(fresh["action"], "accept")
+            decision = journal.advise(db, later)
+            self.assertEqual(decision["action"], "pass")
+            self.assertTrue(decision["capital"]["already_used"])
+            token = decision["pending"]
+            journal.attempt(db, token, dict(action="pass"))
+            passed = dict(action="pass", outcome="passed", cash=6400, stock=12, profit=8660)
+            with self.assertRaises(ValueError):
+                journal.confirm(db, token, dict(passed, isolated_worth=LATE["result"]["isolated_worth"]))
+            journal.confirm(db, token, passed)
+            journal.finish(db, self.shared, run, LEDGER)
+            measured, = study.evaluate(db)["capital"]
+            first, second = measured["late_offers"]
+            self.assertTrue(first["exception"])
+            self.assertFalse(second["exception"])
+            self.assertEqual(first["cash_after"], 6400)
+            self.assertEqual(second["actual"], "pass")
+            trade, = measured["isolated_trades"]
+            self.assertEqual(trade["estimated_change"], 3660)
+            self.assertEqual(trade["displayed_profit_change"], 3660)
+            self.assertTrue(trade["under_one_cent"])
+            self.assertIsNone(study.evaluate(db, RISK_V3)["capital"])
+        shared = board.encode(board.read_board(self.shared))
+        for field in ("isolated_worth", "capital", "standard_choice", "estimated_change"):
+            self.assertNotIn(field, shared)
+
+    def test_unverified_decline_neither_consumes_nor_scores_capital(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, TRIAL)
+            token = journal.advise(db, LATE["before"])["pending"]
+            journal.attempt(db, token, dict(action="review", choice="decline"))
+            lot = dict(EXIT["purchase"], cash=40000, stock=8, profit=5000,
+                       quote=33600, reference=40800, day=1100)
+            decision = journal.advance(db, token, dict(new_event=True, no_cost=True, delivered=0, next=lot))
+            self.assertTrue(decision["capital"]["exception"])
+            token = decision["pending"]
+            journal.attempt(db, token, dict(action="accept"))
+            result = dict(action="accept", outcome="settled", cash=6400, stock=12, profit=8659)
+            for bad in (None, {"before": 0, "after": 0}, {"before": True, "after": 1},
+                        {"before": 1}, {"before": 1, "after": -1}):
+                with self.assertRaises(ValueError):
+                    journal.confirm(db, token, dict(result, isolated_worth=bad))
+            journal.confirm(db, token, dict(result, isolated_worth=LATE["result"]["isolated_worth"]))
+            journal.finish(db, self.shared, run, LEDGER)
+            measured, = study.evaluate(db)["capital"]
+            self.assertEqual(len(measured["late_offers"]), 1)
+            trade, = measured["isolated_trades"]
+            self.assertEqual(trade["absolute_error"], 1)
+            self.assertFalse(trade["under_one_cent"])
+
+    def test_preserve_v3_exits_without_pooling_capital(self):
+        with journal.journal(self.home) as db:
+            with patch("iterloop.journal.RISK", RISK_V3):
+                run = journal.start(db, self.shared, risk_trial=True)["run"]
+            step = journal.advise(db, LATE["before"])
+            self.assertEqual(step["suggested_choice"], "best_two")
+            journal.attempt(db, step["pending"], LATE["intent"])
+            with self.assertRaises(ValueError):
+                journal.confirm(db, step["pending"], LATE["result"])
+            journal.confirm(db, step["pending"], {k: v for k, v in LATE["result"].items()
+                                                  if k != "isolated_worth"})
+            journal.finish(db, self.shared, run, LEDGER)
+            self.assertEqual(len(study.evaluate(db, RISK_V3)["exits"]["runs"]), 1)
+            self.assertEqual(study.evaluate(db)["capital"], [])
+            self.assertEqual(study.evaluate(db)["exits"]["runs"], [])
 
     def test_study_separates_pinned_versions(self):
         with journal.journal(self.home) as db:

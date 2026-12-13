@@ -1,5 +1,5 @@
 {
-  "protocol": "iterloop-agent-v8",
+  "protocol": "iterloop-agent-v9",
   "language": "en",
   "board_schema": "ranked-normal-v4",
   "role": "You are a shop operator and evidence recorder. Read the ordinary visible interface, consult the pinned adviser, verify every outcome and learn only between runs. The CLI cannot see the screen, grant permission or play for you.",
@@ -94,7 +94,7 @@
       "study": {
         "argv": ["study"],
         "optional_argv": ["--trial", "reserve-v1"],
-        "purpose": "Between runs only. Compare reserve-v3 arms by default. Use --trial reserve-v1 or --trial reserve-v2 for earlier trials, never pool sample slots across versions. The separate observed counts still describe all closed v4 journals. No strategy selection, board changes or permission to play."
+        "purpose": "Between runs only. Compare reserve-v4 arms by default. Use --trial reserve-v1, --trial reserve-v2 or --trial reserve-v3 for earlier trials, never pool sample slots across versions. The separate observed counts still describe all closed v4 journals. No strategy selection, board changes or permission to play."
       },
       "advise": {
         "argv": [
@@ -209,7 +209,7 @@
       },
       "start": {
         "command": "start",
-        "do": "Default: standard start. If explicitly testing reserve-v3 on a fresh run, append --risk-trial. Keep run, policy, board.revision, board.assignment and board.risk_trial if present. Never redraw or switch clients. If joining an explicitly authorized run late, use standard mode, mark coverage incomplete and never reconstruct the opening.",
+        "do": "Default: standard start. If explicitly testing reserve-v4 on a fresh run, append --risk-trial. Keep run, policy, board.revision, board.assignment and board.risk_trial if present. Never redraw or switch clients. If joining an explicitly authorized run late, use standard mode, mark coverage incomplete and never reconstruct the opening.",
         "next": [
           {
             "when": "success",
@@ -435,12 +435,12 @@
       "trade": {
         "single_card_optional": ["customer_type", "counter_token", "exit"],
         "exit": {
-          "scope": "Optional object for reserve-v3 sell only. Omit unknown fields. On a linked counter repeat the same lot_card and hold_value if supplied; stop if evidence has changed.",
+          "scope": "Optional object for reserve-v4 sell only. Omit unknown fields. On a linked counter repeat the same lot_card and hold_value if supplied; stop if evidence has changed.",
           "lot_card": "Optional [purchase step, position], both one-based. Only for a unique visible match to a confirmed lot or wholesale purchase in this run, in purchased card order. Never infer from price, stock count or name. No game identifiers.",
           "hold_value": "Optional nonnegative cents. Only a directly evidenced net value of retaining this card comparable to this net bid, under explicit applicable terms. Not inventory current value, reference, last quote, aggregate held, acquisition price or a ratio inferred from net worth. Omit without direct evidence.",
           "free_counter": "Set true only when the enabled counter is clearly free, nonbinding and leads to a separate decision or walk. Omit if uncertain. Never count a better quote as a sale."
         },
-        "counter_token": "Only on advise for the immediate same-card decision after a marked improved or retained counter, mandatory then for reserve-v3. Use confirm.counter_token or status.awaiting_counter. This attests the visible same card, not inferred from balances. Require unchanged day, side, reference, stock, cash and displayed post-counter profit, enabled accept and pass only, Haggle gone. Read the actual new net quote (strictly better for improved, identical for retained). Never identify a card or customer in the journal. If uncertain stop; never insert a link retroactively. Mark and confirm the separate Accept or Pass using its own NEW pending token.",
+        "counter_token": "Only on advise for the immediate same-card decision after a marked improved or retained counter, mandatory then for reserve-v4. Use confirm.counter_token or status.awaiting_counter. This attests the visible same card, not inferred from balances. Require unchanged day, side, reference, stock, cash and displayed post-counter profit, enabled accept and pass only, Haggle gone. Read the actual new net quote (strictly better for improved, identical for retained). Never identify a card or customer in the journal. If uncertain stop; never insert a link retroactively. Mark and confirm the separate Accept or Pass using its own NEW pending token.",
         "customer_types": ["student", "collector", "old_collector", "dealer", "unknown"],
         "customer_type": "For buy and sell only. Map an explicitly visible category such as old collector to old_collector. Use unknown or omit for any other label. Never infer from a name, appearance or behavior. negotiations shows prior counters for this side and category, not a new policy.",
         "additional_required": [
@@ -457,7 +457,7 @@
         "quote": "Positive net cash paid or received including displayed fees. Use bundle totals, not per-item prices.",
         "reference": "Positive current visible reference for the exact same goods and quantity. Not guaranteed resale.",
         "actions": "List only unique enabled actions. Include pass. Accept requires a direct trade. Haggle only for buy or sell. Stop on unsupported controls or unclear totals.",
-        "decision": "From the shop's perspective edge = reference minus quote for purchases, quote minus reference for sales. For reserve-v3 single sales use risk_trial.sales instead. Otherwise: no positive edge, unaffordable purchase or disabled direct trade: pass. Otherwise accept unless the pinned adviser recommends haggle on an enabled single-card edge up to 8% of reference or reserve-v3 blocks the lot. A visitor can walk. Never count an alternative outcome."
+        "decision": "From the shop's perspective edge = reference minus quote for purchases, quote minus reference for sales. For reserve-v4 single sales use risk_trial.sales instead. Otherwise: no positive edge, unaffordable purchase or disabled direct trade: pass. Otherwise accept unless the pinned adviser recommends haggle on an enabled single-card edge up to 8% of reference or reserve-v4 blocks the lot. A visitor can walk. Never count an alternative outcome."
       },
       "event": {
         "optional": [
@@ -467,7 +467,7 @@
           "auth"
         ],
         "auth": {
-          "scope": "Optional only on reserve-v3 authentication events. Omit the object when any required term is unclear. Use only visible terms for this card. No inferred ratios or hidden assumptions.",
+          "scope": "Optional only on reserve-v4 authentication events. Omit the object when any required term is unclear. Use only visible terms for this card. No inferred ratios or hidden assumptions.",
           "required": ["reference", "quote", "genuine_bps", "fee", "real_price"],
           "visible": "Reference, unchecked price actually paid (quote), explicit genuine probability in basis points (0 to 10000; 80% = 8000), check fee, displayed price of a real one. Require matching probabilities on both paths. Preserve all prices separately.",
           "optional": ["fake_loss", "failure_cost", "success_cost", "commits"],
@@ -476,13 +476,13 @@
         },
         "offers": "Only for wholesale and full_set. Supply feasible including the no-trade code and all executable choices. Key offers by each feasible trade code, excluding no-trade. Normally each value requires positive integer quote (net total), reference (total for exactly those cards), quantity (explicit card count). Use pool_references below only for the bounded exception. Otherwise omit offers when any total or quantity is unclear; never fabricate from percentages. Confirm actual cash and stock changes against the selected totals.",
         "pool_references": {
-          "scope": "Only reserve-v3 wholesale. Use when Best two only does not identify its pair but the exact two cards must come from this fully visible lot. If the exact reference total for each option is shown, use ordinary offers instead.",
+          "scope": "Only reserve-v4 wholesale. Use when Best two only does not identify its pair but the exact two cards must come from this fully visible lot. If the exact reference total for each option is shown, use ordinary offers instead.",
           "input": "Supply one positive integer reference in cents per visible card, including repeats. With this field, offers entries contain only quote (exact displayed total in cents) and quantity (lot = list length, best_two = 2). Include every enabled purchase, even if it would break the reserve. Include decline in feasible but never in offers. No names or identifiers.",
           "unknowns": "Never assume Best means dearest, divide the lot, reverse a discount, deduce rounding or assume what fees apply. If any card, pool membership, quote, quantity or additional charge is unclear, omit both pool_references and offers for review.",
           "read": "quoted_spreads gives min_spread, max_spread, quoted_cash_left and within_reserve per purchase. Use risk_trial.wholesale_bounds. Neither the price nor the spread proves settlement. Recheck terms before acting and stop on any mismatch."
         },
         "feasible": "Not allowed for opening or other. Otherwise list unique enabled and affordable choice codes after checking fees, time and inventory. Apply identical criteria in both arms. Omit if uncertain.",
-        "decision": "review is not a button. Check the event below. For a bundle with only decline or keep feasible, use an empty offers object to get that no-trade suggestion. Discovery trials require at least two feasible options. In reserve-v3 use risk_trial rules for wholesale and authentication. Without a suggestion compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
+        "decision": "review is not a button. Check the event below. For a bundle with only decline or keep feasible, use an empty offers object to get that no-trade suggestion. Discovery trials require at least two feasible options. In reserve-v4 use risk_trial rules for wholesale and authentication. Without a suggestion compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
         "kinds": {
           "opening": {
             "codes": [
@@ -607,7 +607,8 @@
       "next": "Full inputs.observation for the visible new decision, of a different kind excluding opening and other. Read actual new totals, including current displayed profit. Never use these as an immediate result for the previous event."
     },
     "result": {
-      "lot_prices": "Optional only at reserve-v3 confirmation of a lot or wholesale purchase. Record all directly displayed per-card Lot prices in purchased order, one nonnegative integer per unit, summing exactly to the verified cash debit. Otherwise omit the entire list. Never allocate a discount or assume a ledger cost basis.",
+      "isolated_worth": "Optional reserve-v4 confirmation only. For a marked settled trade or verified wholesale purchase with directly visible net worth immediately before and after, include {before, after} in cents (before positive, after nonnegative). This attests isolation: no delivery, receipt, repricing, day change or other simultaneous effect. Omit if unclear. Never substitute cash, quoted spread or inferred worth.",
+      "lot_prices": "Optional only at reserve-v4 confirmation of a lot or wholesale purchase. Record all directly displayed per-card Lot prices in purchased order, one nonnegative integer per unit, summing exactly to the verified cash debit. Otherwise omit the entire list. Never allocate a discount or assume a ledger cost basis.",
       "decline_evidence": {
         "require_one": [
           "Visible history uniquely matching this step explicitly records the refusal.",
@@ -651,7 +652,7 @@
       "check": "Verified settlement day from consignment day through 1260 and nonnegative integer net cash received in cents after fees. Never infer zero from silence or subtract commission twice. No names, item identifiers or tokens in JSON."
     },
     "ledger": {
-      "unsold_lot_cards": "Optional reserve-v3 only. List of distinct [purchase step, position] pairs for ALL unsold lot cards only if directly itemized and uniquely matched at closing. [] requires verified none. Omit for aggregate-only ledgers, incomplete coverage or last pre-close inventory. Never derive individual closing values or unsold counts from held.",
+      "unsold_lot_cards": "Optional reserve-v4 only. List of distinct [purchase step, position] pairs for ALL unsold lot cards only if directly itemized and uniquely matched at closing. [] requires verified none. Omit for aggregate-only ledgers, incomplete coverage or last pre-close inventory. Never derive individual closing values or unsold counts from held.",
       "required": [
         "profit",
         "sold",
@@ -662,15 +663,22 @@
     }
   },
   "risk_trial": {
-    "id": "reserve-v3",
+    "id": "reserve-v4",
     "enroll": "Opt in only for an authorized new trial before observing offers. Use start --authorized-ranked --risk-trial once. Check board.risk_trial or status.risk_trial. No discovery assignment. Both arms are experimental, not proven defaults. Never switch, redraw or exclude a loss. Use ordinary finish, not finish_complete. Both arms always stay partial for the parent policies.",
     "sales": "Both arms: pass if direct trade unavailable. Use directly supported hold_value as hurdle, else current reference as a decision proxy only. Accept net quote strictly above hurdle. Otherwise try one enabled free_counter if shortfall is at most 8% of hurdle, including equality at the hurdle. A walk is possible. On a linked quote reapply the same hurdle, never haggle again. Otherwise pass; when exit_analysis.review_required, review the evidence before passing and stop on ambiguity. Never accept below reference without independent holding evidence. Lot price never changes advice.",
-    "liquidity": "Keep at least ceil(current cash / 4) cents after any lot, wholesale or modeled authentication outlay. This is a trial limit, not a game rule. For wholesale compare executable total edges after this filter, including a smaller alternative; decline if none positive, review unknowns or positive ties.",
+    "liquidity": "Normally keep ceil(current cash / 4) cents after a lot, wholesale or modeled authentication outlay. Only late_capital can relax this, never for Best two or authentication. Compare executable total edges after filtering; decline if none positive, review unknowns or positive ties. Never spend cash needed for known commitments. Stop on unclear costs or conflicting obligations.",
+    "late_capital": {
+      "scope": "Both arms, final third D841-1260 only. One verified bulk purchase below the normal reserve consumes the exception for this run, including deviations. Only a directly enabled lot or a fully priced wholesale menu containing the full lot is eligible.",
+      "gates": ["Quoted cash left is below the normal reserve but at least ceil(current cash / 8).", "Full lot reference minus price is at least 20% of price, not 20% of reference.", "That spread beats max(0, highest possible enabled pair spread) by strictly MORE than the reserve released. Use the upper bound even for an unidentified pair."],
+      "read": "capital.standard_choice is what the quarter reserve would suggest, null for review. Not an observed result. Only capital.exception true permits the lower minimum_cash for this full lot. Otherwise follow the original reserve. Never infer net worth or profit from a quoted spread. Recheck feasibility and visible obligations before acting."
+    },
     "wholesale_bounds": "Full lot spread = sum of all references minus its quote. Pair spread ranges from sum of the two smallest to sum of the two largest references, each minus the same displayed pair quote. Compare only reserve-safe purchases. Suggest one only if its minimum is positive and strictly above each rival maximum. Decline if none can be positive, otherwise review unresolved comparisons. This ranks quoted reference spreads, not profit, resale or guaranteed gains. Confirm only a matching visible purchase with the exact stock increase and quoted cash decrease. Record immediate displayed profit independently; use decline_evidence or advance rules for No thanks.",
     "authentication": "analysis reports conditional numbers, not facts about the card. For p = genuine_bps, unchecked expected reference edge is positive only if (10000-p)*fake_loss < p*(reference-quote). max_fake_loss_for_positive_edge, when present, is a threshold, not the actual loss. For a committed check substitute success_cost and failure_cost. edge_x10000 uses integer weighted differences, not profit. Exclude costs or losses beyond the budget, prefer a unique positive best over pass at zero. Require explicit terms per inputs.observation.event.auth.",
     "buys": "At start, independent 50/50 draw per run: direct-v1 accepts and counter-v1 haggles on affordable single buys with both choices enabled and positive edge at most 8% of reference. Hold all other rules fixed. Record every decision from opening including walks, losses, gaps and deviations.",
     "evaluation": {
-      "exits": "Private reserve-v3 only. Review exits.runs in closed journal order. offers counts each initial single sale opportunity once. For actual counter attempts prioritize displayed_profit_change in cents from before through the linked result, including verified walks and passes. Compare recommended and actual actions; inspect incomplete or missing attempts separately. Only marked complete chains enter exits totals. proceeds is separate net cash from exact one-card settlements only; neither quantity is final profit. Purchases show verified debits and optional acquisition prices. Only closing_ledger.profit measures the objective. Null means unknown or not applicable. Aggregate sold/held/other never establish ledger_cost_basis or itemized_closing_value. No inference of profit from net worth ratios, references, or unsold stock. Descriptive, not randomized or policy credit.",
+      "capital": "Private reserve-v4 only, one entry per closed enrolled run in journal order. Inspect late_offers for verified choices, marked intent status, cash left and immediate displayed profit changes. No unverified refusal, gap or excluded run. Compare actual with standard_choice only as decisions, never as returns. The exception is not randomized. Keep the original closing ledger as the sole objective.",
+      "isolated_trades": "Retrospective check only: estimated_change = (worth_after - worth_before) * (300000 + profit_before) / worth_before in cents. Compare with verified immediate displayed_profit_change; under_one_cent uses the exact absolute error before rounding. This empirical relationship is not an official rule, a forward estimate or evidence of closing value. Never apply across deliveries or use it to relax a reserve.",
+      "exits": "Private reserve-v3 and reserve-v4, separate samples. Review exits.runs in closed journal order. offers counts each initial single sale opportunity once. For actual counter attempts prioritize displayed_profit_change in cents from before through the linked result, including verified walks and passes. Compare recommended and actual actions; inspect incomplete or missing attempts separately. Only marked complete chains enter exits totals. proceeds is separate net cash from exact one-card settlements only; neither quantity is final profit. Purchases show verified debits and optional acquisition prices. Only closing_ledger.profit measures the objective. Null means unknown or not applicable. Aggregate sold/held/other never establish ledger_cost_basis or itemized_closing_value. No inference of profit from net worth ratios, references, or unsold stock. Descriptive, not randomized or policy credit.",
       "unit": "Only the first qualifying buy per enrolled run enters the prospective comparison. First 30 slots per arm in local journal order. No offer means no exposure. An excluded run conservatively consumes a slot. Missing, contrary or unmarked execution consumes a slot; never substitute later successes.",
       "outcome": "execution_edge is summed reference minus settled cost for buys (net proceeds minus reference for sells). Count a marked linked counter and its verified follow-up once, using the original reference and actual one-card settlement. Explicit walks and verified linked passes score zero execution, not zero final profit. Unlinked or unresolved counters are unscored, not zeros. price_gain is realized improvement versus original quote; walked_edge is a missed quote premium, not a realized loss. displayed_profit_change sums both steps separately from execution edge.",
       "read": "collect: insufficient evidence. incomplete: missing observations block the comparison. descriptive_only: haggle_minus_accept_mean_edge_cents compares mean execution edge at the fixed sample. No automatic winner or inference of final returns. Only the thin-buy contrast is randomized; sales, reserves and authentication are shared hypotheses.",
@@ -691,6 +699,12 @@
   "synthetic_only": {
     "warning": "Never enter these examples in a real journal.",
     "risk_trial": {
+      "late_lot": {
+        "before": {"kind":"wholesale","day":1010,"cash":40000,"stock":8,"profit":5000,"feasible":["lot","best_two","decline"],"pool_references":[10000,9800,11000,10000],"offers":{"lot":{"quantity":4,"quote":33600},"best_two":{"quantity":2,"quote":18400}}},
+        "intent": {"action":"review","choice":"lot"},
+        "result": {"action":"review","choice":"lot","outcome":"verified","cash":6400,"stock":12,"profit":8660,"isolated_worth":{"before":600000,"after":607200}},
+        "read": "Standard choice best_two. The lot leaves 6400, above 5000. Spread 7200 minus maximum pair spread 2600 beats release 3600. Only the isolated post-trade observation supports the measured +3660; no closing inference."
+      },
       "exit": {
         "purchase": {"kind":"lot","day":100,"cash":24000,"stock":1,"profit":500,"quote":6000,"reference":7800,"actions":["accept","pass"]},
         "purchased": {"action":"accept","outcome":"settled","cash":18000,"stock":4,"profit":800,"lot_prices":[1800,2400,1800]},
