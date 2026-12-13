@@ -1,5 +1,5 @@
 {
-  "protocol": "iterloop-agent-v9",
+  "protocol": "iterloop-agent-v10",
   "language": "en",
   "board_schema": "ranked-normal-v4",
   "role": "You are a shop operator and evidence recorder. Read the ordinary visible interface, consult the pinned adviser, verify every outcome and learn only between runs. The CLI cannot see the screen, grant permission or play for you.",
@@ -218,7 +218,7 @@
         ]
       },
       "observe": {
-        "do": "Read day, shop cash, total stock, displayed profit and the current decision. Record opening first if witnessed. Refresh status at settlement or close; check steps, pending and awaiting_receipts. Never backfill an empty journal.",
+        "do": "Read day, shop cash, total stock, displayed profit and the current decision. For full_set check inputs.observation.event.set_menu before advise or advance.next; capture enabled payouts before doing any arithmetic. Record opening first if witnessed. Refresh status at settlement or close; check steps, pending and awaiting_receipts. Never backfill an empty journal.",
         "next": [
           {
             "when": "Closing ledger visible and status.steps == 0",
@@ -463,6 +463,7 @@
         "optional": [
           "feasible",
           "offers",
+          "set_menu",
           "pool_references",
           "auth"
         ],
@@ -475,6 +476,16 @@
           "review": "List all feasible alternatives consistently including pass (No deal). Exclude any path whose known cost or loss already exceeds the spend limit. Only count purchase prices against the check budget if passing explicitly commits to purchase. For remaining paths, missing relevant losses, uncertain commitment, optional purchase after passing, unclear terms or a positive tie: manual review. Without full understanding do not take the risk. A cash decrease proves neither authenticity nor a successful check."
         },
         "offers": "Only for wholesale and full_set. Supply feasible including the no-trade code and all executable choices. Key offers by each feasible trade code, excluding no-trade. Normally each value requires positive integer quote (net total), reference (total for exactly those cards), quantity (explicit card count). Use pool_references below only for the bounded exception. Otherwise omit offers when any total or quantity is unclear; never fabricate from percentages. Confirm actual cash and stock changes against the selected totals.",
+        "set_menu": {
+          "scope": "full_set only. Instead of offers, pass set_menu with feasible listing every enabled sale plus keep. No price for Keep them. If only keep is enabled use offers: {} instead.",
+          "references": "Complete visible list of individual references in positive integer cents for the offered set only. Include each unit once, including repeats. Sell them all need not print a count or aggregate reference: use list length and sum, never total stock.",
+          "all_quote": "Required only when all is enabled. Exact Sell them all payout in positive integer cents.",
+          "half_quote": "Required only when half is enabled. Exact Sell half payout in positive integer cents.",
+          "dearest": "Required only when half is enabled. Copy N from an explicit Dearest N by reference. Use the N largest references including repeats; no inference about identities at ties. Never infer N from the word half or which cards from a price.",
+          "check": "Copy each displayed payout independently. Premium labels such as 8% over and 3% over are not prices or rounding rules. If percentage arithmetic differs by one cent, reread both amounts and the list. Keep the confirmed exact payouts; do not recalculate, discard either or disable a choice. No tolerance at settlement.",
+          "unknown": "If set membership, quantity, ranking basis, net terms or payout is unclear, use ordinary offers only if every enabled total and count is independently known. Otherwise omit both forms and review. Never drop a feasible alternative to force a suggestion.",
+          "read": "Check returned set_offers against the menu before attempt. Same decision as ordinary offers: highest positive quote minus reference, keep if none, review positive ties. A spread is not profit. See synthetic_only.set_menu."
+        },
         "pool_references": {
           "scope": "Only reserve-v4 wholesale. Use when Best two only does not identify its pair but the exact two cards must come from this fully visible lot. If the exact reference total for each option is shown, use ordinary offers instead.",
           "input": "Supply one positive integer reference in cents per visible card, including repeats. With this field, offers entries contain only quote (exact displayed total in cents) and quantity (lot = list length, best_two = 2). Include every enabled purchase, even if it would break the reserve. Include decline in feasible but never in offers. No names or identifiers.",
@@ -511,7 +522,7 @@
           },
           "full_set": {
             "codes": ["all", "half", "keep"],
-            "check": "Sell them all = all; Sell half = half; Keep them = keep. Use the displayed count and exact dearest subset, not half of total stock or half of the reference."
+            "check": "Sell them all = all; Sell half = half; Keep them = keep. Use set_menu for complete visible card references and exact button payouts, or offers for exact totals. Never divide stock or reference in half."
           },
           "auction": {
             "codes": [
@@ -607,6 +618,7 @@
       "next": "Full inputs.observation for the visible new decision, of a different kind excluding opening and other. Read actual new totals, including current displayed profit. Never use these as an immediate result for the previous event."
     },
     "result": {
+      "full_set": "Confirm review/verified with actual choice and immediate displayed totals only after unique visible evidence. For priced sales require the exact selected payout as cash increase and exact card count as stock decrease. Record actual displayed profit separately: delta_profit is the immediate change; delta_cash is proceeds, not closing profit. For Keep them require decline_evidence. On mismatch stop, never replay.",
       "isolated_worth": "Optional reserve-v4 confirmation only. For a marked settled trade or verified wholesale purchase with directly visible net worth immediately before and after, include {before, after} in cents (before positive, after nonnegative). This attests isolation: no delivery, receipt, repricing, day change or other simultaneous effect. Omit if unclear. Never substitute cash, quoted spread or inferred worth.",
       "lot_prices": "Optional only at reserve-v4 confirmation of a lot or wholesale purchase. Record all directly displayed per-card Lot prices in purchased order, one nonnegative integer per unit, summing exactly to the verified cash debit. Otherwise omit the entire list. Never allocate a discount or assume a ledger cost basis.",
       "decline_evidence": {
@@ -859,6 +871,17 @@
         "action": "review", "outcome": "verified", "choice": "lot",
         "cash": 45000, "stock": 8, "profit": 500
       }
+    },
+    "set_menu": {
+      "before": {
+        "day": 210, "cash": 9000, "stock": 9, "profit": -150,
+        "kind": "full_set", "feasible": ["all", "half", "keep"],
+        "set_menu": {"references": [1200, 3400, 1600, 3400, 400], "all_quote": 10800, "half_quote": 7003, "dearest": 2}
+      },
+      "read": "Set count 5, sum 10000. Dearest 2 sum to 6800. The displayed half payout is 7003, not 7004 from multiplying by 1.03. Keep both quotes. Spreads 800 vs 203 favor all.",
+      "intent": {"action": "review", "choice": "all"},
+      "after": {"action": "review", "outcome": "verified", "choice": "all", "cash": 19800, "stock": 4, "profit": 170},
+      "effect": {"delta_cash": 10800, "delta_profit": 320, "followed": true}
     },
     "full_set": {
       "before": {

@@ -119,6 +119,41 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recommend(state, BASE, snap)
 
+    def test_set_menu_matches_ordinary_offers_for_each_enabled_option(self):
+        state = dict(day=30, cash=500, stock=10, profit=0, kind="full_set")
+        snap = board.aggregate([])
+        refs = [200, 500, 300, 500]
+        for codes, menu, expected in (
+            (["all", "keep"], dict(all_quote=1501), "all"),
+            (["half", "keep"], dict(half_quote=501, dearest=1), "half"),
+            (["all", "half", "keep"], dict(all_quote=1502, half_quote=1303, dearest=3), "half"),
+            (["all", "half", "keep"], dict(all_quote=1502, half_quote=1302, dearest=3), None),
+            (["all", "half", "keep"], dict(all_quote=1499, half_quote=1300, dearest=3), "keep"),
+        ):
+            before = dict(state, feasible=codes, set_menu=dict(menu, references=refs))
+            advice = recommend(before, BASE, snap)
+            self.assertEqual(advice.get("suggested_choice"), expected)
+            offers = advice.pop("set_offers")
+            self.assertEqual(advice, recommend(dict(state, feasible=codes, offers=offers), BASE, snap))
+        self.assertEqual(refs, [200, 500, 300, 500])
+
+    def test_set_menu_rejects_incomplete_or_ambiguous_capture(self):
+        state = dict(day=30, cash=500, stock=3, profit=0, kind="full_set", feasible=["all", "half", "keep"])
+        menu = dict(references=[200, 500, 300], all_quote=1080, half_quote=515, dearest=1)
+        snap = board.aggregate([])
+        self.assertNotIn("suggested_choice", recommend(state, BASE, snap))
+        for bad in (None, {}, dict(menu, references=[]), dict(menu, references=[200, False, 300]),
+                    dict(menu, references=[1, 2, 3, 4]), dict(menu, references=[10, 0]),
+                    dict(menu, dearest=True), dict(menu, dearest=0), dict(menu, dearest=4),
+                    dict(menu, all_quote=0), dict(menu, half_quote=5.5), dict(menu, keep=0),
+                    *({k: v for k, v in menu.items() if k != key} for key in menu)):
+            with self.assertRaises(ValueError):
+                recommend(dict(state, set_menu=bad), BASE, snap)
+        for change in (dict(offers={}), dict(kind="wholesale", feasible=["decline"]),
+                       dict(feasible=["all", "half"]), dict(feasible=["all", "keep"])):
+            with self.assertRaises(ValueError):
+                recommend(dict(state, set_menu=menu, **change), BASE, snap)
+
     def test_bundle_with_only_no_trade_feasible(self):
         for kind, skip in (("wholesale", "decline"), ("full_set", "keep")):
             state = dict(day=30, cash=0, stock=0, profit=0, kind=kind, feasible=[skip], offers={})
@@ -454,6 +489,33 @@ class JournalTests(unittest.TestCase):
         else:
             self.assertEqual(proc.returncode, 0, proc.stderr)
             return json.loads(proc.stdout)
+
+    def test_set_menu_preserves_both_button_prices_and_reconciles_exactly(self):
+        case = self.cli("instructions")["synthetic_only"]["set_menu"]
+        run = self.cli("start", "--authorized-ranked", "--risk-trial")
+        self.assertEqual(run["board"]["risk_trial"], "reserve-v4")
+        before = case["before"]
+        self.cli("advise", data=dict(before, set_menu=dict(before["set_menu"], dearest=None)), fail=True)
+        self.assertIsNone(self.cli("status")["pending"])
+        step = self.cli("advise", data=before)
+        self.assertEqual(step["suggested_choice"], "all")
+        self.assertEqual(step["set_offers"], {
+            "all": dict(quote=10800, reference=10000, quantity=5),
+            "half": dict(quote=7003, reference=6800, quantity=2)})
+        token = step["pending"]
+        self.cli("attempt", token, data=case["intent"])
+        self.cli("confirm", token, data=dict(case["after"], stock=0), fail=True)
+        self.assertEqual(self.cli("confirm", token, data=case["after"]), case["effect"])
+        self.cli("finish", run["run"], "--closed-ranked", data=CLOSE)
+
+        self.cli("start", "--authorized-ranked")
+        token = self.cli("advise", data=before)["pending"]
+        self.cli("attempt", token, data=dict(case["intent"], choice="half"))
+        result = dict(case["after"], choice="half", cash=16003, stock=7, profit=-22)
+        self.cli("confirm", token, data=dict(result, cash=16004), fail=True)
+        self.assertEqual(self.cli("status")["pending"], token)
+        self.assertEqual(self.cli("confirm", token, data=result),
+                         dict(delta_cash=7003, delta_profit=128, followed=False))
 
     def test_demo_and_missing_attestation_cannot_start_or_write(self):
         demo = self.cli("demo")

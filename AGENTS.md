@@ -37,7 +37,11 @@ Only after a fresh explicit request to play, and if permitted by the organizer:
    no messages between agents, public logs, hidden interfaces, game internals, or
    fabricated offers. Use the shop's perspective: a visitor selling to you is
    `buy`, not `sell`. Use total net prices and references for bundles.
-   Distinguish one quote from a menu (`wholesale` or `full_set`). Only use
+   Distinguish one quote from a menu (`wholesale` or `full_set`). For a
+   [set bid](README.md#capturing-set-bids), copy both enabled payouts
+   before doing arithmetic. Use `set_menu` with complete visible references
+   and explicit Dearest N, never a percentage-derived price or guessed subset.
+   A rounding discrepancy must not erase confirmed quotes. Only use
    visible non-identifying customer types. Never infer a type from a name.
 3. Before each choice, inspect visible state. Ask for advice, compare the enabled
    alternatives and recheck the same offer. Mark the intended action locally
