@@ -11,7 +11,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from iterloop import board, journal
-from iterloop.policy import BASE, TRIAL, TARGET, recommend, verify
+from iterloop.policy import BASE, TRIAL, TARGET, CHOICES, FREE_REFUSALS, recommend, verify
 
 OFFER = dict(day=35, kind="buy", stock=2, cash=50000, quote=9500,
              reference=10000, profit=-12, actions=["accept", "haggle", "pass"])
@@ -168,6 +168,7 @@ class LearningTests(unittest.TestCase):
         result = board.aggregate(rows)
         self.assertEqual(result["evidence"], dict(partial=4, legacy=1, eligible=0, deviation=0))
         self.assertEqual(result["hits"], 5)
+        self.assertEqual(result["diagnostics"], dict(partial_runs=0, verified_steps=0, by_kind={}))
         self.assertEqual(result["arms"], board.aggregate([])["arms"])
         self.assertEqual(result["by_kind"], board.aggregate([])["by_kind"])
 
@@ -279,6 +280,25 @@ def prospective():
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_diagnostics_do_not_seed_or_validate_a_rule(self):
+        rows = seed() + prospective()
+        for record in rows:
+            record.update(schema=board.SCHEMA, experiment=record.get("experiment"))
+            record["coverage"]["attested"] = False
+            record["contexts"]["buy"]["customers"] = {}
+            record["contexts"]["auction"].update(delayed=0, received=0, net=0)
+        result = board.aggregate(rows + rows)
+        diagnosis = result["diagnostics"]
+        self.assertEqual(diagnosis["partial_runs"], 90)
+        self.assertEqual(diagnosis["verified_steps"], 360)
+        self.assertEqual(diagnosis["by_kind"]["auction"]["choices"], {"auction": 45, "hold": 45})
+        self.assertNotIn("triggers", diagnosis["by_kind"]["buy"])
+        for eligible in ([], seed()):
+            expected = board.aggregate(eligible)
+            actual = board.aggregate(eligible + rows[len(eligible):])
+            for key in ("arms", "by_kind", "candidates", "experiment_runs", "champion", "reason"):
+                self.assertEqual(actual[key], expected[key])
+
     def test_seed_is_association_not_a_trial_and_counts_once_per_run(self):
         rows = seed()
         candidate, = board.aggregate(rows)["candidates"]
@@ -553,8 +573,7 @@ class JournalTests(unittest.TestCase):
     def test_advance_returns_fresh_advice_and_retires_only_old_token(self):
         protocol = self.cli("instructions")
         case = protocol["synthetic_only"]["advanced_free_event"]
-        self.assertEqual(protocol["inputs"]["advance"]["allowed_marked_choices"],
-                         {"auction": "hold", "booth": "decline"})
+        self.assertEqual(protocol["inputs"]["advance"]["allowed_marked_choices"], FREE_REFUSALS)
         self.cli("start", "--authorized-ranked")
         token = self.cli("advise", data=case["before"])["pending"]
         self.cli("attempt", token, data=case["intent"])
@@ -574,6 +593,55 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(status["unverified_steps"],
                          [dict(step=1, kind="auction", next_day=51, delivered=3)])
         self.cli("attempt", result["pending"], data=dict(action="review", choice="decline"))
+
+    def test_decline_only_wholesale_to_new_offer_keeps_only_confirmed_steps(self):
+        case = self.cli("instructions")["synthetic_only"]["advanced_wholesale_decline"]
+        run = self.cli("start", "--authorized-ranked")
+        advice = self.cli("advise", data=case["before"])
+        self.assertEqual(advice["suggested_choice"], "decline")
+        token = advice["pending"]
+        self.cli("attempt", token, data=case["intent"])
+        for change in (dict(next=case["before"]), dict(new_event=False), dict(no_cost=False)):
+            self.cli("advance", token, data={**case["advance"], **change}, fail=True)
+        self.assertEqual(self.cli("status")["pending"], token)
+        next_step = self.cli("advance", token, data=case["advance"])
+        self.assertNotEqual(next_step["pending"], token)
+        self.assertEqual(next_step["action"], "accept")
+        self.cli("attempt", next_step["pending"], data={"action": "accept"})
+        self.cli("confirm", next_step["pending"], data=dict(BOUGHT, stock=5, cash=6100, profit=350))
+        self.assertEqual(self.cli("board")["diagnostics"]["verified_steps"], 0)
+        closed = self.cli("finish", run["run"], "--closed-ranked", data=CLOSE)
+        self.assertFalse(closed["eligible_for_policy"])
+        diagnosis = self.cli("board")["diagnostics"]
+        self.assertEqual(diagnosis["verified_steps"], 1)
+        self.assertEqual(set(diagnosis["by_kind"]), {"buy"})
+        self.assertEqual(diagnosis["by_kind"]["buy"]["delta"], 225)
+        fresh = self.cli("start", "--authorized-ranked")
+        self.assertNotIn("diagnostics", fresh["board"])
+        self.assertEqual(self.cli("advise", data=case["advance"]["next"])["context"], {})
+
+    def test_only_exact_free_menu_refusals_can_advance(self):
+        allowed = dict(wholesale="decline", full_set="keep", auction="hold", tip="pass",
+                       investor="decline", staff="decline", booth="decline", loan="decline",
+                       authentication="pass")
+        self.assertEqual(allowed, FREE_REFUSALS)
+        data = dict(new_event=True, no_cost=True, delivered=0, next=dict(OFFER, day=101))
+        with journal.journal(self.home) as db:
+            for kind, refusal in allowed.items():
+                for choice in CHOICES[kind]:
+                    with self.subTest(kind=kind, choice=choice):
+                        run = journal.start(db, self.shared)
+                        state = dict(EVENT, kind=kind, feasible=list(CHOICES[kind]))
+                        token = journal.advise(db, state)["pending"]
+                        journal.attempt(db, token, dict(action="review", choice=choice))
+                        if choice == refusal:
+                            self.assertFalse(journal.advance(db, token, data)["eligible_for_policy"])
+                        else:
+                            with self.assertRaises(ValueError):
+                                journal.advance(db, token, data)
+                            self.assertEqual(journal.status(db)["pending"], token)
+                        journal.exclude(db, run["run"])
+        self.assertEqual(self.cli("board")["diagnostics"]["verified_steps"], 0)
 
     def test_unverified_steps_never_count_towards_trial_or_choice_evidence(self):
         assignment = dict(rule=RULE, arm="candidate")
@@ -618,6 +686,8 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(snapshot["experiment_runs"], 0)
         self.assertEqual(snapshot["evidence"]["eligible"], 0)
         self.assertEqual(snapshot["by_kind"]["buy"], {})
+        self.assertEqual(snapshot["diagnostics"]["verified_steps"], 3)
+        self.assertEqual(set(snapshot["diagnostics"]["by_kind"]), {"opening", "buy"})
 
     def test_advance_rejects_unexplained_changes_without_consuming_token(self):
         with journal.journal(self.home) as db:
@@ -732,6 +802,12 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(advice["action"], "accept")
         self.assertEqual(advice["negotiations"][TRIAL],
                          dict(improved=0, retained=0, walked=1, walked_edge=500))
+        rows[0]["coverage"]["attested"] = False
+        partial = board.aggregate(rows)
+        observed = partial["diagnostics"]["by_kind"]
+        self.assertEqual(observed["buy"]["customers"], buy)
+        self.assertEqual(observed["sell"]["customers"]["dealer"]["walked"], 1)
+        self.assertEqual(recommend(state, BASE, partial)["negotiations"], {})
         rows[0]["contexts"]["buy"]["customers"]["dealer"]["retained"] = 2
         with self.assertRaises(ValueError):
             board.aggregate(rows)
@@ -786,6 +862,8 @@ class JournalTests(unittest.TestCase):
                 self.assertEqual(result["eligible_for_policy"], resolved)
         snap = board.aggregate(board.read_board(self.shared))
         self.assertEqual((snap["evidence"]["eligible"], snap["evidence"]["partial"]), (1, 1))
+        auction = snap["diagnostics"]["by_kind"]["auction"]
+        self.assertEqual((auction["delayed"], auction["received"], auction["net"]), (1, 0, 0))
 
     def test_v3_journal_publishes_v3_and_rejects_new_inputs_before_reserving(self):
         with journal.journal(self.home) as db:

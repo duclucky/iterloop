@@ -39,6 +39,11 @@ CHOICES = {
     "other": OPTIONS,
 }
 EVENT_RULES = {k: v for k, v in CHOICES.items() if k not in ("opening", "other", *BUNDLES)}
+FREE_REFUSALS = {
+    "wholesale": "decline", "full_set": "keep", "auction": "hold",
+    "tip": "pass", "investor": "decline", "staff": "decline",
+    "booth": "decline", "loan": "decline", "authentication": "pass",
+}
 
 
 def rule(policy, kind, choice):

@@ -63,8 +63,8 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v4, call `python3 -m iterloop attempt TOKEN`
-**once before** any UI input, using the token just returned by `advise`.
+For a new decision under protocol v5, call `python3 -m iterloop attempt TOKEN`
+**once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
 not a click or result. Only a fresh success in that uninterrupted sequence
@@ -105,12 +105,27 @@ in `python3 -m iterloop instructions` for separate recovery paths.
 
 ### A new decision is visible, but the last choice is unverified
 
-Only a marked **free fair skip** (`booth/decline`) or **free auction Keep**
-(`auction/hold`) can use this path. Require one input, no contradictory
+Only a marked **free menu refusal** listed in
+`inputs.advance.allowed_marked_choices` can use this path:
+
+| Menu | Refusal code |
+| --- | --- |
+| wholesale, loan, staff, investor (backer), booth | `decline` |
+| full_set | `keep` |
+| auction | `hold` |
+| tip, authentication | `pass` |
+
+Require the exact enabled choice, clear free terms without future
+obligations, one input, no contradictory
 evidence, a clearly ended menu and a distinct new decision of another
 recognized kind in the same run. A day change, refresh, missing log or
 unchanged balances alone are not evidence of advancement. If still on
 the same screen or uncertain, stop with the original token pending.
+Never apply this to an ordinary trade pass or delivery decision.
+If both wholesale purchases are disabled, use `"feasible":["decline"],"offers":{}`
+when only No thanks is enabled. That does not verify a click or free terms.
+Compare `synthetic_only.advanced_wholesale_decline` (new offer) with
+`synthetic_only.uncertain_decline` (unchanged menu).
 
 Use `python3 -m iterloop advance TOKEN` with the old pending token. Send
 the two true attestations, the number of separately observed free cards
@@ -153,6 +168,19 @@ at D105, missing observations or uncertain, omit `--all-decisions`. Late starts
 remain `partial` even with the flag. A complete off-policy run is a `deviation`.
 Manual confirmations require a code from `choice_codes`. Counts describe
 what was chosen, not its effect on final profit.
+
+**Diagnosis only.** Between runs, `python3 -m iterloop board` returns a
+separate `diagnostics` object. It pools confirmed observations across
+policies and arms from distinct closed **partial v4** summaries only.
+`partial_runs` counts contributing ledgers, `verified_steps` sums
+`by_kind.*.seen`. Inspect confirmed choices, immediate profit changes
+(`delta`, cents), negotiation outcomes by side and customer, and receipt
+counts. Auction `net` covers linked receipts only; missing proceeds are
+unknown. Gaps, pending steps and excluded journals contribute nothing.
+Use these counts to investigate blind spots, not estimate a strategy's
+return: missing observations may be selective. They are absent from
+`start` snapshots and never used for advice, proposals, trials or promotion.
+If all runs are partial, **no policy has been validated**.
 
 Upgrade all agents before sharing new results. Existing v1 summaries and runs
 started under v1 stay readable as `legacy`, never eligible. No old files are

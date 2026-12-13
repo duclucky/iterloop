@@ -1,5 +1,5 @@
 {
-  "protocol": "iterloop-agent-v4",
+  "protocol": "iterloop-agent-v5",
   "language": "en",
   "board_schema": "ranked-normal-v4",
   "role": "You are a shop operator and evidence recorder. Read the ordinary visible interface, consult the pinned adviser, verify every outcome and learn only between runs. The CLI cannot see the screen, grant permission or play for you.",
@@ -396,7 +396,7 @@
       },
       "learn": {
         "command": "board",
-        "do": "Check evidence and hit separately. Read champion, reason and candidate diagnostics. Preserve all records. Do not change an active policy or publish a gameplay report.",
+        "do": "Check evidence separately from ledger hits. Inspect diagnostics only between runs per learning.diagnostics. Read champion, reason and candidates. Preserve all records. Do not change an active policy or publish a gameplay report.",
         "next": [
           {
             "when": "success",
@@ -472,7 +472,7 @@
           },
           "wholesale": {
             "codes": ["lot", "best_two", "decline"],
-            "check": "Take the lot = lot; Best two only = best_two (exactly two); No thanks = decline. Compare total discounts and cash left. Never log the mutually exclusive alternatives as separate trades."
+            "check": "Take the lot = lot; Best two only = best_two (exactly two); No thanks = decline. Compare total discounts and cash left. If both purchases are disabled and only No thanks is enabled, use feasible [decline] and offers {}. This does not verify a decline. Never log the mutually exclusive alternatives as separate trades."
           },
           "full_set": {
             "codes": ["all", "half", "keep"],
@@ -498,7 +498,7 @@
               "big",
               "decline"
             ],
-            "check": "Compare delivery benefits with dilution over the entire run."
+            "check": "Map a backer offering deliveries for a share to investor. Compare delivery benefits with dilution over the entire run. Refusal = decline."
           },
           "staff": {
             "codes": [
@@ -529,7 +529,7 @@
               "buy_unchecked",
               "pass"
             ],
-            "check": "Allow for the fee on failure and the purchase cost on success."
+            "check": "Allow for the fee on failure and the purchase cost on success. Refusing both verification and purchase = pass, not buy_unchecked."
           },
           "other": {
             "codes": [
@@ -555,11 +555,15 @@
     },
     "advance": {
       "required": ["new_event", "no_cost", "delivered", "next"],
-      "allowed_marked_choices": {"booth": "decline", "auction": "hold"},
+      "allowed_marked_choices": {
+        "wholesale": "decline", "full_set": "keep", "auction": "hold",
+        "tip": "pass", "investor": "decline", "staff": "decline",
+        "booth": "decline", "loan": "decline", "authentication": "pass"
+      },
       "preconditions": [
-        "Use only on this protocol and a matched active v4 journal. Keep older runs on their pinned client. Require a pre-existing last.attempt for an enabled listed choice, exactly one input and no contrary evidence. Never mark retroactively.",
+        "Use only on this protocol and a matched active v4 journal. Keep older runs on their pinned client. Require a pre-existing last.attempt with action review and the exact allowed_marked_choices code for the old kind, enabled at the time and in feasible if supplied. Require exactly one input and no contrary evidence. Never mark retroactively.",
         "The previous menu is gone and a genuinely new, distinct actionable event is already visible in this same run. Not a subdialog, redraw, timer, receipt, closing screen, unchanged screen or uncertain transition.",
-        "The previous terms explicitly made the intended skip or keep free. Cash is unchanged. No payment, trade, consignment or unexplained inventory movement.",
+        "The previous terms clearly made the refusal free. Cash is unchanged. No payment, trade, consignment, future obligation or unexplained inventory movement. Disabled alternatives do not prove a free choice. Never apply to ordinary trade passes, delivery decisions, opening or other.",
         "The choice itself lacks sufficient history or feedback for confirm. Advancement is not proof it happened. If any condition is uncertain, keep pending and stop."
       ],
       "new_event": "Boolean true attests the visible transition. A day change alone is insufficient.",
@@ -621,6 +625,11 @@
     }
   },
   "learning": {
+    "diagnostics": {
+      "source": "board.diagnostics pools only confirmed steps in distinct closed partial v4 summaries across policies and arms. Not in the start snapshot. No pending actions, gaps, excluded journals, final scores or experiment credit.",
+      "fields": "partial_runs counts contributing ledgers; verified_steps sums by_kind.*.seen. Inspect immediate profit delta in cents, confirmed event choices, negotiation outcomes by side and customer type, and delayed vs received auction counts. Net includes only linked receipts. No receipt means unknown proceeds, not zero.",
+      "use": "Diagnose recording or advice problems and design offline checks only. Missing data may be selective. Never treat these counts, immediate changes or all-ledger hits as policy validation. Do not use them for live advice, rule discovery, trial assignment or promotion. With no eligible runs there is no validation."
+    },
     "eligibility": "Only followed, attested runs with no gaps or outstanding receipts, first step opening on day 0 or 1 and verified trade decisions in days 0–630 and 631–1260 qualify. A gap adds no choice, effect or trial exposure and forces partial coverage even with --all-decisions. Event menus do not count as trades. Partial, legacy and deviation records cannot promote a policy.",
     "assignment": "null: parent only. control: unchanged parent. candidate: one pinned change. A shadow action or seed association is not an outcome.",
     "evaluation": "Separate discovery from testing. A proposed rule needs independent eligible tagged results from both arms, enough exposure and control contrast in both ID halves, then hit-rate, downside and upper-tail checks. collect is inconclusive, promoted increases assignment, rejected stops new assignments. None proves future profit.",
@@ -628,6 +637,18 @@
   },
   "synthetic_only": {
     "warning": "Never enter these examples in a real journal.",
+    "advanced_wholesale_decline": {
+      "before": {"day": 26, "cash": 7300, "stock": 4, "profit": 125, "kind": "wholesale", "feasible": ["decline"], "offers": {}},
+      "intent": {"action": "review", "choice": "decline"},
+      "evidence": "Both purchases were disabled. After one input on the clearly free No thanks, the menu ended with no matching history or feedback. A new single-card offer is visible. This proves a new decision, not a refusal.",
+      "advance": {
+        "new_event": true, "no_cost": true, "delivered": 0,
+        "next": {"day": 26, "cash": 7300, "stock": 4, "profit": 125, "kind": "buy", "quote": 1200, "reference": 1500, "actions": ["accept", "pass"]}
+      },
+      "path": ["reconcile", "advance", "attempt"],
+      "attempt_applies_to": "New buy offer only, using the new token after rechecking",
+      "eligible_for_policy": false
+    },
     "advanced_free_event": {
       "before": {"day": 48, "cash": 26000, "stock": 5, "profit": 900, "kind": "auction", "feasible": ["auction", "hold"]},
       "intent": {"action": "review", "choice": "hold"},
