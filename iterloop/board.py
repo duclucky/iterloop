@@ -384,7 +384,37 @@ def assign_experiment(snapshot, policy):
     return dict(rule=change["rule"], arm="candidate" if secrets.randbelow(odds) else "control")
 
 
-def aggregate(rows):
+def context_totals(rows, kind):
+    totals = Counter()
+    choices = Counter()
+    customers = {}
+    for row in rows:
+        stats = row["contexts"].get(kind, {}).copy()
+        choices.update(stats.pop("choices", {}))
+        for label, outcomes in stats.pop("customers", {}).items():
+            customers.setdefault(label, Counter()).update(outcomes)
+        totals.update(stats)
+    result = dict(totals)
+    if choices:
+        result["choices"] = dict(choices)
+    if customers:
+        result["customers"] = {label: dict(counts) for label, counts in customers.items()}
+    return result
+
+
+def partial_diagnostics(rows):
+    partial = [r for r in rows if r["schema"] == SCHEMA and evidence(r) == "partial"]
+    observed = {}
+    for kind in EVENTS:
+        stats = context_totals(partial, kind)
+        if stats:
+            del stats["triggers"]
+            observed[kind] = stats
+    return {"partial_runs": len(partial), "verified_steps": sum(s["seen"] for s in observed.values()),
+            "by_kind": observed}
+
+
+def aggregate(rows, *, include_diagnostics=True):
     unique = {}
     for row in rows:
         validate(row)
@@ -401,24 +431,10 @@ def aggregate(rows):
     contexts = {k: {} for k in EVENTS}
     for policy, group in groups.items():
         for kind in EVENTS:
-            totals = Counter()
-            choices = Counter()
-            customers = {}
-            for row in group:
-                stats = row["contexts"].get(kind, {}).copy()
-                choices.update(stats.pop("choices", {}))
-                for label, outcomes in stats.pop("customers", {}).items():
-                    customers.setdefault(label, Counter()).update(outcomes)
-                totals.update(stats)
+            totals = context_totals(group, kind)
             if totals:
-                contexts[kind][policy] = dict(totals)
-                if choices:
-                    contexts[kind][policy]["choices"] = dict(choices)
-                if customers:
-                    contexts[kind][policy]["customers"] = {
-                        label: dict(counts) for label, counts in customers.items()
-                    }
-    return {
+                contexts[kind][policy] = totals
+    result = {
         "schema": SCHEMA,
         "candidates": discover(groups, experiments),
         "experiment_runs": len(experiments),
@@ -428,6 +444,9 @@ def aggregate(rows):
         "target_cents": TARGET, "hits": sum(r["profit"] >= TARGET for r in ordered),
         "champion": champion, "reason": reason, "arms": arms, "by_kind": contexts,
     }
+    if include_diagnostics:
+        result["diagnostics"] = partial_diagnostics(ordered)
+    return result
 
 
 def assign(snapshot):

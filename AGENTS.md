@@ -54,8 +54,9 @@ Only after a fresh explicit request to play, and if permitted by the organizer:
    [recovery procedure](README.md#recovering-a-pending-decision). Leave
    ambiguous screens pending. A refusal needs matching visible history
    or explicit feedback; unchanged cash is not proof. For a visibly distinct
-   new decision after a marked free fair skip or auction Keep, check every
-   `inputs.advance` condition. This records a gap, not a choice, and returns
+   new decision after a marked free menu refusal listed in
+   `inputs.advance.allowed_marked_choices`, check every `inputs.advance`
+   condition. Disabled alternatives are not proof. This records a gap, not a choice, and returns
    fresh advice for the new decision only. Never omit losses.
 5. Record only the confirmed final ledger. Use `--all-decisions` only with
    uninterrupted coverage from the opening through closing and no
@@ -75,6 +76,9 @@ Separate evidence about a strategy from defects in the adviser. If the UI
 cannot be represented, stop rather than inventing a trade. Reproduce the
 mismatch with anonymous synthetic inputs, add a regression test and verify
 the correction offline. Never edit past results to fit a new strategy.
+Use `board.diagnostics` only to investigate confirmed steps from closed
+partial v4 records. Missing steps may skew the sample. Never use it for
+advice, strategy discovery or validation, even if every run is partial.
 For an authorized next run, repeat permission and status checks; let
 `start` choose a fresh frozen snapshot. Do not cherry-pick a strategy or
 assume that promotion, one jackpot or the demo proves future gains.

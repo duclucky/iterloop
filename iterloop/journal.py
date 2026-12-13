@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from . import board
 from .board import encode, parse
-from .policy import BUNDLES, CHOICES, LIMIT, TARGET, fields, integer, recommend, require, verify
+from .policy import BUNDLES, CHOICES, FREE_REFUSALS, LIMIT, TARGET
+from .policy import fields, integer, recommend, require, verify
 
 
 def private_dir(path):
@@ -103,7 +104,7 @@ def status(db):
 
 def start(db, shared):
     require(not active(db), "run already active; check status")
-    snap = board.aggregate(board.read_board(shared))
+    snap = board.aggregate(board.read_board(shared), include_diagnostics=False)
     run_id = uuid4().hex
     policy = board.assign(snap)
     snap["assignment"] = board.assign_experiment(snap, policy)
@@ -163,9 +164,10 @@ def advance(db, token, data):
     step, entry = pending_step(db, run, token)
     require(parse(run["snapshot"]).get("schema") == board.SCHEMA, "advance requires a v4 journal")
     before = entry["before"]
-    choice = entry.get("attempt", {}).get("choice")
-    require((before["kind"], choice) in (("booth", "decline"), ("auction", "hold")),
-            "only a marked fair skip or auction keep can advance unverified")
+    intent = entry.get("attempt", {})
+    choice = FREE_REFUSALS.get(before["kind"])
+    require(choice is not None and intent == {"action": "review", "choice": choice},
+            "only a marked free menu refusal can advance unverified")
     require("feasible" not in before or choice in before["feasible"], "choice was not feasible")
     fields(data, ("new_event", "no_cost", "delivered", "next"))
     require(data["new_event"] is True and data["no_cost"] is True,

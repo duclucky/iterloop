@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v4, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v5, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -173,8 +173,12 @@ không bấm lại. Nếu chưa rõ, giữ bước chờ và dừng; chỉ dùng
 cùng dữ liệu sau khi đối chiếu. Không xóa bảng riêng hay chia sẻ sổ cục bộ.
 
 **Đã sang sự kiện khác nhưng không có lịch sử lựa chọn:** chỉ áp dụng nếu
-đã đánh dấu và bấm đúng một lần để bỏ qua hội chợ miễn phí (`booth/decline`)
-hoặc giữ thẻ đấu giá (`auction/hold`). Phải thấy rõ sự kiện cũ đã hết và
+đã đánh dấu và bấm đúng một lần để từ chối miễn phí theo
+`inputs.advance.allowed_marked_choices`. Với mua sỉ, nếu cả hai nút mua bị
+khóa và chỉ có thể từ chối, dùng `"feasible":["decline"],"offers":{}`.
+Điều này không chứng minh đã từ chối. Nhà tài trợ dùng `investor/decline`,
+bỏ qua cả kiểm định và mua dùng `authentication/pass`. Không áp dụng cho
+giao dịch thường hay lựa chọn giao hàng. Phải thấy rõ sự kiện cũ đã hết và
 quyết định mới thuộc loại khác, cùng ván. Tiền phải giữ nguyên. Kho chỉ
 được tăng khi sang ngày sau và có thông báo giao miễn phí ghi chính xác
 toàn bộ số thẻ tăng thêm. Không tự suy số thẻ giao từ chênh lệch.
@@ -184,3 +188,8 @@ cũ và quan sát mới. Lệnh ghi bước chưa xác minh vào `unverified_ste
 và trả gợi ý kèm token mới, không gọi lại `advise`. Không ghi nhận lựa
 chọn cũ hay cộng thẻ giao vào kết quả của nó. Ván luôn là `partial`, không
 dùng để học. Nếu màn hình chưa đổi hoặc còn nghi ngờ, giữ `pending` và dừng.
+
+Giữa các ván, xem `board.diagnostics` để tìm lỗi qua các bước đã xác minh
+của những ván v4 đã chốt nhưng thiếu dữ liệu. Các bước chưa rõ không được
+đếm. Không dùng thống kê này để ra quyết định, đề xuất hay kiểm chứng chiến
+thuật, kể cả khi tất cả các ván đều là `partial`.
