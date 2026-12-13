@@ -288,9 +288,8 @@ class DiscoveryTests(unittest.TestCase):
             state = dict(EVENT, feasible=feasible)
             choice = recommend(state, BASE, snap)
             self.assertNotIn("suggested_choice", choice)
-            if feasible == ["auction"]:
-                with self.assertRaises(ValueError):
-                    verify(state, choice, HELD)
+            self.assertIn("hold", choice["choice_codes"])
+            self.assertEqual(verify(state, choice, HELD)["followed"], feasible == ["hold"])
         plain = EVENT.copy()
         del plain["feasible"]
         self.assertNotIn("suggested_choice", recommend(plain, BASE, snap))
@@ -389,6 +388,21 @@ class JournalTests(unittest.TestCase):
         record, = board.read_board(self.shared)
         self.assertEqual(record["schema"], board.V2)
         self.assertNotIn("experiment", record)
+
+    def test_unlisted_event_choice_can_close_as_deviation(self):
+        with journal.journal(self.home) as db:
+            run = journal.start(db, self.shared)
+            for state, result in (
+                (dict(day=1, kind="opening", cash=50000, stock=2, profit=0), dict(HELD, choice="start")),
+                (dict(EVENT, feasible=["auction"]), HELD),
+                (dict(OFFER, day=630, actions=["accept", "pass"]), BOUGHT),
+                (dict(OFFER, day=631, actions=["accept", "pass"]), BOUGHT),
+            ):
+                step = journal.advise(db, state)
+                journal.confirm(db, step["pending"], result)
+            closed = journal.finish(db, self.shared, run["run"], CLOSE, all_decisions=True)
+            self.assertEqual(closed["evidence"], "deviation")
+            self.assertEqual(closed["contexts"]["auction"]["choices"], {"hold": 1})
 
     def test_persistent_cli_roundtrip_and_recovery(self):
         run = self.cli("start", "--authorized-ranked")["run"]

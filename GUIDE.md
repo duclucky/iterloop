@@ -96,7 +96,8 @@ chắc, bỏ trường này và tự kiểm tra. Không suy ra lựa chọn từ
 `review` **không** phải tên nút. Chỉ khi có ít nhất hai lựa chọn khả thi gồm
 phương án đang thử, nhánh thử mới đưa `suggested_choice`. Vẫn phải kiểm tra
 trên màn hình trước khi chọn. Không có gợi ý thì tự so sánh như bình thường.
-Nếu chọn khác gợi ý, ván không được dùng để đánh giá. Ghi **lựa chọn thực tế** bằng mã `choice`
+Nếu chọn khác gợi ý hoặc ngoài danh sách `feasible` đã nhập, ván không được
+dùng để đánh giá. Ghi **lựa chọn thực tế** bằng mã `choice`
 trong `choice_codes` và ba số sau bước khi biết chắc kết quả tức thì. Ví dụ giữ
 thẻ thay vì đấu giá:
 

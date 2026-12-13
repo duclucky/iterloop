@@ -104,7 +104,7 @@ def recommend(state, policy, snapshot):
     if state["kind"] in REVIEW:
         advice = {"action": "review", "reason": REVIEW[state["kind"]], "trigger": False,
                   "policy": policy, "context": snapshot["by_kind"][state["kind"]],
-                  "choice_codes": state.get("feasible", CHOICES[state["kind"]])}
+                  "choice_codes": CHOICES[state["kind"]]}
         if change and event_exposed(state, change):
             advice["suggested_choice"] = change
         return advice
@@ -142,9 +142,14 @@ def verify(state, decision, result):
     keys = ("action", "outcome", "cash", "stock", "profit")
     manual = state["kind"] in REVIEW
     fields(result, keys + ("choice",) if manual else keys)
+    followed = result["action"] == decision["action"]
     if manual:
-        require(result["choice"] in state.get("feasible", CHOICES[state["kind"]]),
-                "invalid choice for this event")
+        choice = result["choice"]
+        require(choice in CHOICES[state["kind"]], "invalid choice for this event")
+        if "feasible" in state and choice not in state["feasible"]:
+            followed = False
+        if "suggested_choice" in decision and choice != decision["suggested_choice"]:
+            followed = False
     integer(result["cash"])
     integer(result["stock"])
     integer(result["profit"], -LIMIT)
@@ -167,8 +172,7 @@ def verify(state, decision, result):
         if state["kind"] in ("buy", "sell"):
             require(abs(change) == 1, "expected one card to change hands")
     return {
-        "followed": action == decision["action"] and (
-            "suggested_choice" not in decision or result["choice"] == decision["suggested_choice"]),
+        "followed": followed,
         "delta_profit": result["profit"] - state["profit"],
         "delta_cash": result["cash"] - state["cash"],
     }
