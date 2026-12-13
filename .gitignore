@@ -6,5 +6,6 @@ __pycache__/
 *.db*
 *.sqlite*
 *.json
+!/iterloop/agent.json
 *.jsonl
 *.zip

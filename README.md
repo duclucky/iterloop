@@ -9,9 +9,14 @@ và [cách xử lý từng lượt](GUIDE.md). Công cụ tự tìm quy tắc m�
 
 ## Try it offline
 
+**Agent entry point:** [English instructions](AGENTS.md) ·
+[machine-readable protocol](iterloop/agent.json). The `instructions`
+command prints the same JSON without opening a journal or board.
+
 Clone this repo or unpack the ZIP. From its top directory, with Python 3.11+:
 
 ```sh
+python3 -m iterloop instructions
 python3 -m iterloop demo
 python3 -B -m unittest discover -s tests -v
 ```
@@ -25,7 +30,7 @@ This tests the mechanism, not the quality or attainability of a strategy.
 
 Give a new browser-capable agent this first task:
 
-> Read AGENTS.md and GUIDE.md, run the offline demo and tests. Explain which
+> Read AGENTS.md and the JSON protocol, run the offline demo and tests. Explain which
 > action changed and why. Do not open a game, start a journal or sign in.
 
 ## One board, independent decisions
