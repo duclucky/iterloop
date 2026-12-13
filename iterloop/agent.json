@@ -550,7 +550,7 @@
               "buy_unchecked",
               "pass"
             ],
-            "check": "Allow for the fee on failure and the purchase cost on success. Refusing both verification and purchase = pass, not buy_unchecked."
+            "check": "Review unknown costs and purchase commitment. Never infer failure cost or a purchase from the fee. Refusing both verification and purchase = pass, not buy_unchecked."
           },
           "other": {
             "codes": [

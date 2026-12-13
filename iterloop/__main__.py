@@ -95,6 +95,9 @@ def execute(args):
         return board.parse(Path(__file__).with_name("agent.json").read_bytes())
     if args.cmd == "demo":
         return demo()
+    if args.cmd == "study":
+        with journal.read_journal() as db:
+            return study.evaluate(db)
     home, shared = journal.locations()
     if args.cmd == "board":
         return board.aggregate(board.read_board(shared))
@@ -108,8 +111,6 @@ def execute(args):
             return journal.status(db)
         if args.cmd == "start":
             return journal.start(db, shared, risk_trial=args.risk_trial)
-        if args.cmd == "study":
-            return study.evaluate(db)
         if args.cmd == "advise":
             return journal.advise(db, data)
         if args.cmd == "attempt":

@@ -13,7 +13,7 @@ from .policy import BASE, BUNDLES, CHOICES, FREE_REFUSALS, LIMIT, RISK, TARGET, 
 from .policy import fields, integer, recommend, require, verify
 
 
-def private_dir(path):
+def private_dir(path, *, create=True):
     path = Path(path).expanduser()
     require(path.is_absolute(), "use an absolute private directory")
     path = path.resolve()
@@ -21,15 +21,30 @@ def private_dir(path):
     require(not path.is_relative_to(checkout)
             and not any((p / ".git").exists() for p in (path, *path.parents)),
             "keep private storage outside repositories")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
     return path
 
 
+def private_home(*, create=True):
+    return private_dir(os.environ.get("ITERLOOP_HOME", Path.home() / ".iterloop"), create=create)
+
+
 def locations():
-    home = private_dir(os.environ.get("ITERLOOP_HOME", Path.home() / ".iterloop"))
+    home = private_home()
     shared = private_dir(os.environ.get("ITERLOOP_BOARD", home / "board"))
     require(not home.is_relative_to(shared), "do not share the private journal")
     return home, shared
+
+
+@contextmanager
+def read_journal():
+    path = private_home(create=False) / "journal.sqlite"
+    require(path.is_file(), "study requires an existing private journal")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        yield db
 
 
 @contextmanager
@@ -138,6 +153,9 @@ def advise(db, state):
                 and token == step["token"] and previous.get("attempt") == {"action": "haggle"},
                 "expected the immediately preceding marked counter")
         before = previous["before"]
+        customer = before.get("customer_type", "unknown")
+        require(customer == "unknown" or state.get("customer_type", "unknown") in ("unknown", customer),
+                "counter customer category changed")
         require(all(state.get(k) == before[k] for k in ("kind", "day", "cash", "stock", "reference"))
                 and state.get("profit") == previous["after"]["profit"]
                 and state.get("actions") in (["accept", "pass"], ["pass", "accept"]),

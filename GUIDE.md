@@ -135,7 +135,7 @@ lợi nhuận tương lai cho bước này.
 | tip | Nếu tin sai thì thiệt bao nhiêu? Còn ngày để bán và bao nhiêu bản có đầu ra? |
 | investor | Hàng thêm bù được phần lãi chia trên cả ván không? |
 | staff / booth | Lợi nhuận tăng thêm có bù phí trong thời gian hiệu lực? |
-| authentication | Kể cả mất phí khi trượt, có đủ vốn mua khi đạt? |
+| authentication | Có thấy rõ chi phí khi trượt, thiệt hại do thẻ giả và nghĩa vụ mua khi đạt không? |
 | loan | Xác suất trả × tiền thu có vượt tiền cho vay và chi phí giữ vốn? |
 | other | Đọc lại luật; không rõ thì dừng. |
 

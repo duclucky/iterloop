@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from iterloop import board, journal, study
-from iterloop.__main__ import parser
+from iterloop.__main__ import execute, parser
 from iterloop.policy import BASE, RISK, TRIAL, recommend
 
 
@@ -95,6 +95,49 @@ class StudyTests(unittest.TestCase):
     def direct(self, db):
         self.act(db, COUNTER["before"], {"action": "accept"},
                  dict(COUNTER["settlement"], cash=35400))
+
+    def test_study_only_reads_existing_local_journal(self):
+        home = self.home / "local #1"
+        remote = self.home / "unused"
+        args = parser().parse_args(["study"])
+        with patch.dict("os.environ", ITERLOOP_HOME=str(home), ITERLOOP_BOARD=str(remote)):
+            with self.assertRaises(ValueError):
+                execute(args)
+            self.assertFalse(home.exists())
+            home.mkdir()
+            with journal.journal(home) as db:
+                run = self.start(db, BASE)
+                self.direct(db)
+                journal.finish(db, self.shared, run, LEDGER)
+            original = (home / "journal.sqlite").read_bytes()
+            self.assertEqual(execute(args)["arms"][BASE]["scored"], 1)
+            self.assertEqual((home / "journal.sqlite").read_bytes(), original)
+            self.assertFalse(remote.exists())
+
+    def test_conflicting_category_and_unmarked_settlement(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, TRIAL)
+            offer = dict(COUNTER["before"], customer_type="dealer")
+            token = self.act(db, offer, COUNTER["intent"], COUNTER["result"])["counter_token"]
+            follow = dict(COUNTER["follow"], counter_token=token)
+            with self.assertRaises(ValueError):
+                journal.advise(db, dict(follow, customer_type="student"))
+            step = journal.advise(db, follow)
+            journal.confirm(db, step["pending"], COUNTER["settlement"])
+            journal.finish(db, self.shared, run, LEDGER)
+            result = study.evaluate(db)
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["observed"]["buy"]["dealer"]["haggle"]["scored"], 0)
+
+    def test_unchecked_outlay_does_not_generate_authenticity_evidence(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, BASE)
+            intent = dict(action="review", choice="buy_unchecked")
+            effect = self.act(db, EXAMPLES["authentication"], intent,
+                              dict(intent, outcome="verified", cash=74000, stock=6, profit=230))
+            self.assertEqual(effect, dict(delta_cash=-6000, delta_profit=0, followed=True))
+            journal.finish(db, self.shared, run, LEDGER)
+            self.assertEqual(study.evaluate(db)["observed"], {"buy": {}, "sell": {}})
 
     def test_counter_survives_restart_and_only_linked_settlement_scores(self):
         with journal.journal(self.home) as db:

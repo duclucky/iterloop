@@ -21,7 +21,7 @@ REVIEW = {
     "staff": "Estimate incremental margin needed to recover the fee, not visitor count.",
     "booth": "Eligible sales must exceed fee / bonus rate. Check days remaining.",
     "loan": "Compare expected repayment with principal and cash locked until maturity.",
-    "authentication": "Budget the fee even on failure, plus purchase cost on success.",
+    "authentication": "Review explicit costs, losses and purchase commitment. Never infer them from the fee.",
     "other": "Pause and verify the rule, costs and enabled options before proceeding.",
 }
 OPTIONS = tuple(f"option_{i}" for i in range(1, 9))
