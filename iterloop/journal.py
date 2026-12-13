@@ -10,7 +10,7 @@ from uuid import uuid4
 from . import board
 from .board import encode, parse
 from .policy import BASE, BUNDLES, CHOICES, FREE_REFUSALS, LIMIT, RISK, TARGET, TRIAL
-from .policy import fields, integer, recommend, require, verify
+from .policy import fields, integer, lot_key, recommend, require, verify
 
 
 def private_dir(path, *, create=True):
@@ -168,10 +168,39 @@ def advise(db, state):
         gain = (before["quote"] - state["quote"]) * (1 if before["kind"] == "buy" else -1)
         improved = previous["after"]["outcome"] == "improved"
         require(gain > 0 if improved else gain == 0, "quote contradicts the counter outcome")
+        if snapshot.get("risk_trial") == RISK and before["kind"] == "sell":
+            terms = state.get("exit", {})
+            require(type(terms) is dict and all(
+                terms.get(k) == before.get("exit", {}).get(k) for k in ("lot_card", "hold_value")
+            ), "preserve the same card and holding evidence through a counter")
         return _reserve(db, run, step, state, counter_step=step["seq"])
     require(not snapshot.get("risk_trial") or not linkable_counter(snapshot, previous),
             "link the verified follow-up with counter_token")
     return _reserve(db, run, step, state)
+
+
+def lot_purchase(entry):
+    before, after = entry["before"], entry.get("after", {})
+    return ((before["kind"] == "wholesale" and after.get("choice") in ("lot", "best_two"))
+            or (before["kind"] == "lot" and after.get("action") == "accept"))
+
+
+def available_lot_price(db, run_id, card):
+    seq, position = lot_key(card)
+    rows = db.execute("SELECT seq, entry FROM steps WHERE run=? AND seq>=? ORDER BY seq",
+                      (run_id, seq))
+    first = next(rows, None)
+    require(first and first["seq"] == seq, "unknown purchase step")
+    purchase = parse(first["entry"])
+    require(lot_purchase(purchase) and
+            position <= purchase["after"]["stock"] - purchase["before"]["stock"],
+            "no such card in that purchase")
+    for row in rows:
+        entry = parse(row["entry"])
+        require(entry["before"].get("exit", {}).get("lot_card") != card or
+                entry.get("after", {}).get("outcome") != "settled", "card already sold")
+    if "lot_prices" in purchase:
+        return purchase["lot_prices"][position - 1]
 
 
 def _reserve(db, run, step, state, *, counter_step=None):
@@ -180,6 +209,9 @@ def _reserve(db, run, step, state, *, counter_step=None):
         require(state.get("kind") not in BUNDLES and "customer_type" not in state,
                 "finish the earlier journal using its original observation format")
     advice = recommend(state, run["policy"], snapshot)
+    if "lot_card" in state.get("exit", {}):
+        price = available_lot_price(db, run["id"], state["exit"]["lot_card"])
+        advice["exit_analysis"]["lot_price"] = price
     require(not step or state["day"] >= step["day"], "day moved backwards")
     seq = step["seq"] + 1 if step else 1
     token = uuid4().hex
@@ -246,15 +278,26 @@ def advance(db, token, data):
 def confirm(db, token, result):
     run = current(db)
     step, entry = pending_step(db, run, token)
+    snapshot = parse(run["snapshot"])
+    if snapshot.get("risk_trial") == RISK and type(result) is dict and "lot_prices" in result:
+        result = result.copy()
+        entry["lot_prices"] = result.pop("lot_prices")
     effect = verify(entry["before"], entry["advice"], result)
     if "attempt" in entry:
         require(all(result[k] == v for k, v in entry["attempt"].items()),
                 "result conflicts with marked attempt; stop and reconcile")
-    snapshot = parse(run["snapshot"])
     if result.get("delayed"):
         require(snapshot.get("schema") == board.SCHEMA,
                 "delayed receipts require a new v4 journal")
     entry.update(after=result, effect=effect)
+    if "lot_prices" in entry:
+        prices = entry["lot_prices"]
+        require(lot_purchase(entry) and type(prices) is list and
+                len(prices) == result["stock"] - entry["before"]["stock"],
+                "expected one displayed Lot price per purchased card")
+        for price in prices:
+            integer(price)
+        require(sum(prices) == -effect["delta_cash"], "Lot prices must reconcile to the debit")
     if snapshot.get("risk_trial") and result["outcome"] in ("improved", "retained"):
         require(counter_open(entry), "expected unchanged totals and a separate decision")
     db.execute("UPDATE steps SET entry=?, pending=0 WHERE run=? AND seq=?",
@@ -287,6 +330,16 @@ def finish(db, shared, run_id, ledger, *, all_decisions=False):
     require(str(shared) == run["board_path"], "restore original board directory before closing")
     step = last(db, run)
     require(step and not step["pending"], "missing or unresolved observations")
+    snapshot = parse(run["snapshot"])
+    risk_trial = snapshot.get("risk_trial")
+    unsold = None
+    if risk_trial == RISK and type(ledger) is dict and "unsold_lot_cards" in ledger:
+        ledger = ledger.copy()
+        unsold = ledger.pop("unsold_lot_cards")
+        require(type(unsold) is list and len(set(map(lot_key, unsold))) == len(unsold),
+                "expected distinct itemized unsold cards")
+        for card in unsold:
+            available_lot_price(db, run_id, card)
     fields(ledger, ("profit", "sold", "held", "other"))
     for value in ledger.values():
         integer(value, -LIMIT)
@@ -294,16 +347,17 @@ def finish(db, shared, run_id, ledger, *, all_decisions=False):
     require(abs(total - ledger["profit"]) <= 1, "recheck closing ledger; do not deduct fees twice")
     entries = db.execute("SELECT entry FROM steps WHERE run=? ORDER BY seq", (run_id,))
     # Existing journals must retry publication with the original wire format.
-    snapshot = parse(run["snapshot"])
     schema = snapshot.get("schema", board.LEGACY)
     # Neither arm is the standard parent strategy, even with complete observation.
-    risk_trial = snapshot.get("risk_trial")
     row = board.summarize(run_id, run["policy"], ledger["profit"],
                           (parse(entry[0]) for entry in entries),
                           attested=all_decisions and not risk_trial, schema=schema,
+                          parent_policy=risk_trial != RISK,
                           assignment=snapshot.get("assignment"))
     # The local transaction may be retried after a crash; publication is immutable.
     board.publish(shared, row)
+    if risk_trial == RISK:
+        row = dict(row, closing_ledger=ledger, unsold_lot_cards=unsold)
     db.execute("UPDATE runs SET state='closed', summary=? WHERE id=?",
                (encode(row), run_id))
     return {"run": run_id, "profit": ledger["profit"], "hit": ledger["profit"] >= TARGET,

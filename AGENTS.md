@@ -76,7 +76,10 @@ For explicitly authorized **new** experiments only, see the
 [optional risk trial](README.md#optional-risk-trial-and-verified-executions).
 Append `--risk-trial` at start, never mid-run. Check `risk_trial` in
 `status`; do not combine with discovery or claim full policy coverage.
-Protect positive bids, preserve bulk liquidity and review unknown
+In `reserve-v3`, follow [exit rules](README.md#measuring-exits): counter once
+only on a qualifying free, nonbinding offer. Never sell below reference
+based on acquisition price. Keep immediate displayed profit changes separate
+from settlement cash and closing profit. Preserve bulk liquidity and review unknown
 authentication terms. For an [unidentified wholesale pair](README.md#unidentified-wholesale-pair)
 use the complete visible pool and exact quotes, never an assumed subset.
 Compare spreads, not predicted profit. A better quote is not a settlement. Link the

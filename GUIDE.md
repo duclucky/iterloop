@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v7, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v8, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -92,7 +92,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
 ## Khi gặp sự kiện
 
 - `wholesale`: lấy cả lô = `lot`, hai thẻ tốt nhất = `best_two`, từ chối = `decline`.
-  Riêng `reserve-v2`, khi chưa rõ hai thẻ nào, có thể dùng
+  Riêng `reserve-v3`, khi chưa rõ hai thẻ nào, có thể dùng
   [toàn bộ giá tham chiếu](README.md#unidentified-wholesale-pair) và giá chào
   chính xác để so sánh mọi cặp. Không suy từ phần trăm hay coi chênh lệch
   là lãi. Thiếu dữ liệu hoặc không xác định được phương án tốt hơn thì tự xét.
@@ -201,7 +201,10 @@ thuật, kể cả khi tất cả các ván đều là `partial`.
 ## Thử nghiệm riêng
 
 Chỉ khi được phép thử trên ván mới, thêm `--risk-trial` vào lệnh `start`.
-Hai nhóm đều nhận giá mua cao hơn tham chiếu khi bán thẻ đơn, giữ lại ít
+Khi bán thẻ đơn, chỉ nhận giá cao hơn giá trị giữ thẻ có bằng chứng trực
+tiếp; nếu chưa biết thì dùng giá tham chiếu làm mốc. Khi khách trả bằng
+hoặc thấp hơn mốc không quá 8%, thử mặc cả một lần nếu chắc chắn miễn phí
+và không ràng buộc. Không lấy giá mua lô làm mốc bán. Hai nhóm giữ lại ít
 nhất 25% tiền trước khi mua lô và không suy chi phí kiểm định hay thẻ giả.
 Mỗi ván chọn ngẫu nhiên mua thẳng hoặc mặc cả khi mua thẻ đơn có biên dương
 không quá 8%. Giá mới chưa phải giao dịch: nối đúng đề nghị cùng thẻ qua
@@ -209,5 +212,7 @@ không quá 8%. Giá mới chưa phải giao dịch: nối đúng đề nghị c
 Xem [quy trình](README.md#optional-risk-trial-and-verified-executions).
 Giữa các ván, `python3 -m iterloop study` đo giao dịch, không chấm chiến
 thuật. Ván thử luôn là `partial`, không dùng `--all-decisions`.
-Ván mới dùng `reserve-v2`. Xem nhóm thử trước bằng `study --trial reserve-v1`,
-không gộp mẫu giữa hai phiên bản.
+Ván mới dùng `reserve-v3`. Xem riêng từng nhóm cũ bằng `study --trial reserve-v1`
+hoặc `study --trial reserve-v2`. Trong `exits`, ưu tiên mức thay đổi lợi nhuận
+hiển thị ngay sau quyết định, tách khỏi tiền thu về và lợi nhuận cuối ván.
+Giá tham chiếu cuối cùng không chứng minh giá trị chốt sổ.
