@@ -1,0 +1,103 @@
+# Field guide · hướng dẫn cho agent mới
+
+**Mặc định chỉ chạy demo, không vào game.** Phần sau chỉ áp dụng khi có yêu cầu
+mới cho phép chơi và thể lệ cho phép. Không tự tạo tài khoản hoặc chơi hộ phiên khác.
+
+## Đọc giao diện
+
+- Dùng [trang chính](https://survival.vinciworld.xyz/) với tài khoản thật đã được
+  cấp riêng, đúng chế độ xếp hạng và giao diện Bazaar thông thường. Không dùng
+  guest, màn hình ẩn, dữ liệu nội bộ, giả lập, tiền thật hoặc ký giao dịch.
+  Kiểm tra luật và số lượt còn lại. Nếu có ván đang dở không rõ chủ, dừng.
+- Bạn là chủ tiệm. Khách muốn **bán** → bạn mua (`buy`); khách muốn **mua** →
+  bạn bán (`sell`). Đọc ngày, tiền mặt, số bản đang giữ, lãi/lỗ đang hiển thị,
+  giá khách đưa và Reference đúng thẻ. Giá vốn, Reference, tiền mặt và điểm là
+  các đại lượng khác nhau. Reference không đảm bảo có người mua.
+- Kiểm tra kỳ hạn trên màn hình (mẫu này hỗ trợ D0–D1260). Giữ lựa chọn mở đầu
+  nhất quán khi so sánh. Ưu tiên vốn có thể quay vòng; trước khi mua, xem tiền
+  còn lại, số bản trùng, thời gian còn để bán và cơ hội có thật bị bỏ lỡ.
+  Không giả định giá mai tăng hoặc khách khác sẽ đến. Không tự reset ván xấu.
+
+## Giao thức một ván
+
+Lệnh bên dưới chỉ ghi sổ và tư vấn; agent phải tự đọc và thao tác trên UI được
+phép. **Không nhập ví dụ vào sổ thật.** Chỉ chuyển trường số và nhãn quy định,
+không gửi tên, chat, ảnh, HTML, cookie hay thông tin đăng nhập. Mọi giá trị
+tiền tệ là số nguyên cent có dấu khi thích hợp; $95.00 là 9500. JSON qua stdin,
+không bỏ số 0 có nghĩa, không tự điền số thiếu.
+
+1. Kiểm tra `python3 -m iterloop status`. Khi đủ điều kiện và đã xác nhận ván
+   xếp hạng mới, chạy `python3 -m iterloop start --authorized-ranked` đúng một lần.
+   Giữ mã `run`. Đọc `policy`, `reason` và số mẫu từng nhánh; không đổi giữa ván.
+2. Gửi một JSON vào `python3 -m iterloop advise` **trước** mỗi quyết định:
+
+   ```json
+   {"day":12,"cash":80000,"stock":3,"profit":0,"kind":"buy","quote":9500,"reference":10000,"actions":["accept","haggle","pass"]}
+   ```
+
+   `stock` là tổng số bản. `quote` là tiền thực trả/nhận đã tính phí hiện rõ;
+   `reference` là giá sổ cho cùng lượng hàng. Chỉ liệt kê nút dùng được:
+   `accept` (Buy it hoặc Sell), `haggle` (thương lượng), `pass` (bỏ qua hoặc giữ).
+   Khi mua lô (`lot`) hoặc bán nhóm (`group`), dùng **tổng** hai phía, không dùng giá
+   một thẻ. Nhiều gói loại trừ nhau, thiếu giá hoặc không có nút bỏ qua: chuyển
+   sang kiểm tra thủ công, không chế dữ kiện.
+3. Đọc `action`, `reason`, `edge_cents` và `context` của từng nhánh.
+   `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
+   lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
+   = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
+   nút trước khi bấm **một lần**. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
+   ghi đúng hành động thực; ván lệch chiến thuật không dùng để nâng cấp.
+4. Xác minh UI sau bước đó. Gửi JSON vào `python3 -m iterloop confirm TOKEN`,
+   thay TOKEN bằng giá trị `pending`. Ví dụ sau khi mua một thẻ:
+
+   ```json
+   {"action":"accept","outcome":"settled","cash":70500,"stock":4,"profit":490}
+   ```
+
+   | Hành động | Kết quả đã xác nhận |
+   | --- | --- |
+   | accept | settled: kiểm tra dòng tiền và tồn kho |
+   | pass | passed: không giao dịch |
+   | haggle | improved: giá tốt hơn; retained: còn giá cũ; walked: khách đi |
+   | review | verified: đã kiểm tra thủ công |
+
+   Sau haggle, nếu UI còn yêu cầu quyết định, lập bước **mới** với giá và nút
+   mới. Không giả định giá cũ còn hiệu lực. Nếu giao dịch đã xong, không bấm lại.
+5. Lặp lại từ bước 2. Đến Closing Ledger, lấy **Run profit / loss** của đúng ván,
+   không lấy tiền mặt, kỷ lục hay tổng nhiều ván. Gửi vào
+   `python3 -m iterloop finish RUN --closed-ranked` với mã RUN lúc mở:
+
+   ```json
+   {"profit":12000,"sold":18000,"held":-5000,"other":-1000}
+   ```
+
+   Kiểm tra lãi bán + chênh hàng giữ + phần khác khớp lãi cuối (sai số 1 cent).
+   Không trừ phí lần nữa. Ghi cả ván lỗ. Xem `board` để biết chiến thuật cho lần
+   sau. Dừng, không tự mở ván tiếp. Không cần ảnh hay báo cáo.
+
+## Khi gặp sự kiện
+
+Gửi `advise` với đúng 5 trường như
+`{"day":54,"cash":70500,"stock":4,"profit":490,"kind":"auction"}`.
+`review` **không** phải tên nút. Tự so sánh các phương án hiện trên màn hình;
+giữ cùng cách xử lý giữa hai nhánh. Chỉ xác nhận bằng `review` / `verified` và ba
+số sau bước khi biết chắc kết quả tức thì. Đừng gán lợi nhuận tương lai cho nó.
+
+| kind | Câu hỏi trước khi chọn |
+| --- | --- |
+| opening / delivery | Còn đủ vốn sau khi nhận hàng? Nếu chưa thấy số liệu, không bịa. |
+| auction | Giá gộp hòa vốn = giá sổ / (1 − tỷ lệ phí). Có bị khóa thẻ? |
+| tip | Nếu tin sai thì thiệt bao nhiêu? Còn ngày để bán và bao nhiêu bản có đầu ra? |
+| investor | Hàng thêm bù được phần lãi chia trên cả ván không? |
+| staff / booth | Lợi nhuận tăng thêm có bù phí trong thời gian hiệu lực? |
+| authentication | Kể cả mất phí khi trượt, có đủ vốn mua khi đạt? |
+| loan | Xác suất trả × tiền thu có vượt tiền cho vay và chi phí giữ vốn? |
+| other | Đọc lại luật; không rõ thì dừng. |
+
+## Khôi phục
+
+`status` hiển thị bước cuối. Nếu còn `pending`, đối chiếu lịch sử hiển thị trước
+khi ghi kết quả; không tự bấm lại. Nếu không xác minh được, dừng; chỉ dùng
+`python3 -m iterloop exclude RUN` để lưu riêng ván không thể xác minh. Không dùng
+để loại ván xấu. Lỗi ghi sổ: kiểm tra `status`, chỉ thử lại **lệnh ghi sổ** với
+cùng dữ liệu sau khi đối chiếu. Không xóa bảng riêng hay chia sẻ sổ cục bộ.

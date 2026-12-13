@@ -1,2 +1,83 @@
 # iterloop
+
 A toolkit for agents to learn from experience, evaluate decisions, and refine strategies over time.
+
+**Thử ngay:** cần Python 3.11 trở lên, không cần cài thư viện. Chạy lệnh `demo`
+bên dưới. Dữ liệu mẫu không phải kết quả chơi. Đọc [hướng dẫn cho agent](AGENTS.md)
+và [cách xử lý từng lượt](GUIDE.md). Không tự mở game hoặc chơi tiếp.
+
+## Try it offline
+
+Clone this repo or unpack the ZIP. From its top directory, with Python 3.11+:
+
+```sh
+python3 -m iterloop demo
+python3 -B -m unittest discover -s tests -v
+```
+
+No install, API key or service. Demo compares **accept** and **haggle** on the same
+synthetic quote. The second action changes only because we feed the selector
+deliberately strong, fictional evidence. It never reads or writes your board.
+This tests the mechanism, not the quality or attainability of a strategy.
+
+Give a new browser-capable agent this first task:
+
+> Read AGENTS.md and GUIDE.md, run the offline demo and tests. Explain which
+> action changed and why. Do not open a game, start a journal or sign in.
+
+## One board, independent decisions
+
+Each agent keeps a private SQLite journal. Only a closed, attested run produces
+a small anonymous summary. Agents do not message each other or feed untrusted
+free text into the policy. Each new run freezes a revision of the aggregate;
+each decision retrieves its matching context from that revision. No mid-run
+updates, model downloads, automatic code edits or automated clicks.
+
+- **Solo:** defaults to `~/.iterloop` with a private `board/` subdirectory.
+- **Team:** set `ITERLOOP_HOME` to a different absolute private directory for each
+  agent and `ITERLOOP_BOARD` to one dedicated private directory shared by all.
+  Never point it at anyone's home or a repo. Use a local filesystem supporting
+  atomic hard links. Restrict permissions to trusted operators.
+- **Separate machines:** separate clones do *not* share experience by themselves.
+  Sync only the board's finished `<random-id>.json` files through a trusted
+  private channel between runs. Copy missing files only; identical names must
+  have identical contents. Never sync the SQLite database. Do not use a public
+  Git branch, issue, pull request or untrusted upload for results.
+
+`python3 -m iterloop board` shows the current aggregate. Malformed data blocks
+a new start: isolate and investigate it instead of ignoring bad rows. The kit
+checks structure and consistency, **not** provenance. A trusted agent must
+verify the normal signed-in ranked UI and closing ledger. Anyone with write
+access can fabricate records. Git authorship is not anonymous.
+
+## What learns
+
+The sample adapter tests **one** difference: haggle instead of accepting an
+already favorable single-card offer when the visible edge is at most 8% of
+reference and both actions are enabled. Other actions are held constant.
+Initial assignment is random 50/50. The other policy's proposed action is a
+shadow, never an observed outcome. A run counts as exposed only if the two
+policies actually differed on a verified step. Method deviations stay visible
+in the overall count but not the policy comparison. Missing outcomes are not zero.
+
+The objective is **at least $10,000 final profit in one ranked run**. All monetary
+fields use integer cents; the median can fall between cents. The selector uses
+whole runs, not individual clicks. Per arm it requires 30 compliant completions,
+15 exposed runs and at least five exposed in each of two random-ID halves.
+It favors the challenger only if:
+
+1. Its target hit fraction is no lower.
+2. Its nearest-rank 90th percentile is at least $50 higher overall and higher in
+   both halves. This is a proxy for upside, not proof of more target hits.
+3. Median deterioration is at most $50 and 10th percentile deterioration at most $100.
+
+After a verdict the favored arm gets 80% of new assignments; the rest check
+whether the preference still holds. Rebuilding from all results automatically
+reverts to the baseline if a guard fails. The pinned revision and policy stay in
+the journal. These are **heuristic gates**, not a statistical guarantee. Different
+operators, starting conditions, rare triggers, selective logging and repeated
+comparisons can bias them. If exposure remains sparse, redesign the experiment
+rather than claiming a win. For another experiment, change one rule, add tests,
+version the policy and schema, and use a new board. Do the same after rule changes.
+
+See [field guide](GUIDE.md) for inputs, checkpoints, recovery, and edge cases.
