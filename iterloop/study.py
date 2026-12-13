@@ -1,9 +1,10 @@
 """Local execution measurements. No board writes or policy selection."""
 
 from . import board, journal
-from .policy import BASE, RISK, RISK_TRIALS, TRIAL, require
+from .policy import BASE, EXIT_TRIALS, RISK, RISK_TRIALS, TRIAL, require
 
 SAMPLE = 30
+STARTING_CENTS = 300_000
 
 
 def thin_offer(state):
@@ -103,6 +104,26 @@ def exit_study(runs):
     )
 
 
+def worth_check(seq, entry):
+    worth = entry["isolated_worth"]
+    delta = worth["after"] - worth["before"]
+    scaled = delta * (STARTING_CENTS + entry["before"]["profit"])
+    observed = entry["effect"]["delta_profit"]
+    error = abs(scaled - observed * worth["before"])
+    return dict(step=seq, kind=entry["before"]["kind"], net_worth_change=delta,
+                displayed_profit_change=observed, estimated_change=scaled / worth["before"],
+                absolute_error=error / worth["before"], under_one_cent=error < worth["before"])
+
+
+def capital_record(seq, entry):
+    before = entry["before"]
+    actual = entry["after"].get("choice", entry["after"]["action"])
+    return dict(entry["advice"]["capital"], step=seq, day=before["day"], kind=before["kind"],
+                cash_before=before["cash"],
+                actual=actual, marked="attempt" in entry, followed=entry["effect"]["followed"],
+                cash_after=entry["after"]["cash"], displayed_profit_change=entry["effect"]["delta_profit"])
+
+
 def evaluate(db, trial=RISK):
     require(trial in RISK_TRIALS, "unknown trial")
     require(not db.execute("SELECT 1 FROM runs WHERE state='active'").fetchone(),
@@ -111,6 +132,7 @@ def evaluate(db, trial=RISK):
             for p in (BASE, TRIAL)}
     observed = {"buy": {}, "sell": {}}
     exits = []
+    capital = []
     for run in db.execute("SELECT * FROM runs ORDER BY rowid"):
         snap = board.parse(run["snapshot"])
         if snap.get("schema") != board.SCHEMA:
@@ -125,7 +147,9 @@ def evaluate(db, trial=RISK):
         if run["state"] != "closed":
             continue
         first = True
-        measure_exits = pilot and trial == RISK
+        if pilot and trial == RISK:
+            capital.append(dict(late_offers=[], isolated_trades=[]))
+        measure_exits = pilot and trial in EXIT_TRIALS
         if measure_exits:
             summary = board.parse(run["summary"])
             exits.append(dict(offers=[], purchases=[], closing_ledger=summary["closing_ledger"],
@@ -135,6 +159,11 @@ def evaluate(db, trial=RISK):
             before = entry["before"]
             kind = before["kind"]
             after = entry["after"]
+            if pilot and trial == RISK:
+                if "capital" in entry["advice"]:
+                    capital[-1]["late_offers"].append(capital_record(seq, entry))
+                if "isolated_worth" in entry:
+                    capital[-1]["isolated_trades"].append(worth_check(seq, entry))
             if measure_exits and journal.lot_purchase(entry):
                 exits[-1]["purchases"].append(dict(
                     step=seq, quantity=after["stock"] - before["stock"],
@@ -169,6 +198,7 @@ def evaluate(db, trial=RISK):
         status = "descriptive_only"
         difference = (arms[TRIAL]["execution_edge"] - arms[BASE]["execution_edge"]) / SAMPLE
     return dict(trial=trial, status=status, sample_per_arm=SAMPLE, arms=arms,
-                exits=exit_study(exits) if trial == RISK else None,
+                capital=capital if trial == RISK else None,
+                exits=exit_study(exits) if trial in EXIT_TRIALS else None,
                 haggle_minus_accept_mean_edge_cents=difference, observed=observed,
                 policy_credit=False, warning="Execution proxies only, not final profit or promotion.")

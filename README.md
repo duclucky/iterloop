@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v8, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v9, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -245,7 +245,7 @@ immediate delta or the ledger. Never add proceeds to the score yourself.
 For an authorized **new** run explicitly testing the hypothesis, use
 `python3 -m iterloop start --authorized-ranked --risk-trial` once before
 observing offers. Standard start is unchanged. Check `board.risk_trial`
-or `status.risk_trial` for `reserve-v3`. Never switch an active run.
+or `status.risk_trial` for `reserve-v4`. Never switch an active run.
 Both trial arms apply these **unproven** rules:
 
 - Accept a single-card net bid strictly above directly evidenced holding
@@ -254,8 +254,9 @@ Both trial arms apply these **unproven** rules:
   free and nonbinding (`exit.free_counter: true`). A walk is possible.
   Without a qualifying counter or sufficient bid, pass. Review when
   `exit_analysis.review_required` and stop on ambiguity.
-- Keep at least a quarter of current cash (round up) after a lot or
-  wholesale purchase. Rank affordable alternatives by total positive edge
+- Normally keep at least a quarter of current cash (round up) after a lot or
+  wholesale purchase, with [one bounded exception](#late-full-lot-trial).
+  Rank affordable alternatives by total positive edge
   after this filter. A smaller bundle may win; otherwise decline. The
   reserve is a test parameter, not a game rule or a guarantee.
 - On authentication menus, supply `auth` per the English protocol. Even
@@ -288,8 +289,8 @@ and stock. Never replay or infer links from adjacency. See
 `synthetic_only.risk_trial.counter` in `instructions`.
 
 **Between runs:** `python3 -m iterloop study` reads only the local journal.
-New trials use `reserve-v3`. Finish active runs on their original client.
-Use `python3 -m iterloop study --trial reserve-v1` or `--trial reserve-v2`
+New trials use `reserve-v4`. Finish active runs on their original client.
+Use `python3 -m iterloop study --trial reserve-v3` (or `reserve-v1`, `reserve-v2`)
 for earlier arms. Each version has its own fixed sample; do not pool them.
 `observed` describes thin offers across closed v4 runs, including partial
 ones, by side, visible category and actual action. It does not recover
@@ -308,6 +309,40 @@ opportunity, haggle minus accept. This descriptive comparison cannot validate
 the other changes or a whole strategy: missing observations, operator behavior,
 and changing prices or inventory can bias it. It never selects a winner.
 The goal remains $10,000 final profit in one completed ranked run.
+
+### Late full-lot trial
+
+In the final third (days 841–1260), both arms may release up to half the
+usual reserve **once** for a full lot. Less time remains to use idle cash,
+but buying can still block the next offer. These are test parameters, not
+optimal thresholds. Require all three:
+
+1. The quoted purchase leaves at least one eighth of current cash, rounded
+   up, but less than the usual quarter. Keep enough for known obligations.
+2. Quoted spread (reference minus price) is at least 20% of **price**.
+3. That spread exceeds the best possible enabled pair spread or zero,
+   whichever is higher, by **more than** the cash released from the reserve.
+
+Check `capital.exception`. Without it the usual reserve stands. Any verified
+bulk purchase crossing the quarter consumes the exception, even a deviation.
+Never relax for authentication or the smaller pair. Stop for unclear costs.
+See `synthetic_only.risk_trial.late_lot` for a complete worked menu.
+
+Between runs, review `study.capital` in closed-run order. Compare verified
+`late_offers` with the quarter rule's `standard_choice`, not a hypothetical
+return. Check later cash and missed affordability, including negative
+`quoted_cash_left`. Verified declines remain visible even without a lot
+quote. Missing prices stay null; a disabled lot is not proof of a cash
+shortfall. An unverified decline contributes nothing.
+
+For an isolated marked trade only, optionally include `isolated_worth` with
+directly observed `before` and `after` net worth in cents at confirmation.
+Omit across deliveries, repricing, receipts, day changes or uncertainty.
+`isolated_trades` compares the displayed profit change against
+`(after - before) × (300000 + profit_before) / before` in cents.
+This retrospective check is empirical, not an official rule. Never substitute
+a quoted spread for observed net worth change, predict closing profit or
+spend more based on a good fit. Only thin buys are randomized.
 
 ### Measuring exits
 
@@ -334,7 +369,7 @@ profit, cost basis or closing value to individual cards. No strategy credit.
 
 ### Unidentified wholesale pair
 
-In `reserve-v3`, if **Best two only** names no cards, use every
+In `reserve-v4`, if **Best two only** names no cards, use every
 visible individual reference from the same lot. Confirm the pair consists
 of two of those cards. Include repeats, not identifiers. Supply the exact
 displayed price and count for each enabled purchase, even when the trial
