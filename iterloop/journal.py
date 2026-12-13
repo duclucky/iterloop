@@ -99,6 +99,11 @@ def counter_open(entry):
             and all(entry["before"][k] == entry["after"][k] for k in ("stock", "cash")))
 
 
+def linkable_counter(snapshot, entry):
+    return (snapshot.get("schema") == board.SCHEMA and entry.get("attempt") == {"action": "haggle"}
+            and counter_open(entry))
+
+
 def status(db):
     run = active(db)
     if not run:
@@ -115,7 +120,7 @@ def status(db):
         "active": True, "run": run["id"], "policy": run["policy"],
         "schema": snap.get("schema", board.LEGACY),
         "awaiting_receipts": receipts, "unverified_steps": gaps,
-        "awaiting_counter": step["token"] if entry and counter_open(entry) else None,
+        "awaiting_counter": step["token"] if entry and linkable_counter(snap, entry) else None,
         "assignment": snap.get("assignment"),
         "risk_trial": snap.get("risk_trial"),
         "retry_finish": published(run),
@@ -149,8 +154,7 @@ def advise(db, state):
     if type(state) is dict and "counter_token" in state:
         state = state.copy()
         token = state.pop("counter_token")
-        require(snapshot.get("schema") == board.SCHEMA and counter_open(previous)
-                and token == step["token"] and previous.get("attempt") == {"action": "haggle"},
+        require(linkable_counter(snapshot, previous) and token == step["token"],
                 "expected the immediately preceding marked counter")
         before = previous["before"]
         customer = before.get("customer_type", "unknown")
@@ -165,7 +169,7 @@ def advise(db, state):
         improved = previous["after"]["outcome"] == "improved"
         require(gain > 0 if improved else gain == 0, "quote contradicts the counter outcome")
         return _reserve(db, run, step, state, counter_step=step["seq"])
-    require(not snapshot.get("risk_trial") or not counter_open(previous),
+    require(not snapshot.get("risk_trial") or not linkable_counter(snapshot, previous),
             "link the verified follow-up with counter_token")
     return _reserve(db, run, step, state)
 
@@ -246,15 +250,16 @@ def confirm(db, token, result):
     if "attempt" in entry:
         require(all(result[k] == v for k, v in entry["attempt"].items()),
                 "result conflicts with marked attempt; stop and reconcile")
+    snapshot = parse(run["snapshot"])
     if result.get("delayed"):
-        require(parse(run["snapshot"]).get("schema") == board.SCHEMA,
+        require(snapshot.get("schema") == board.SCHEMA,
                 "delayed receipts require a new v4 journal")
     entry.update(after=result, effect=effect)
-    if parse(run["snapshot"]).get("risk_trial") and result["outcome"] in ("improved", "retained"):
+    if snapshot.get("risk_trial") and result["outcome"] in ("improved", "retained"):
         require(counter_open(entry), "expected unchanged totals and a separate decision")
     db.execute("UPDATE steps SET entry=?, pending=0 WHERE run=? AND seq=?",
                (encode(entry), step["run"], step["seq"]))
-    if counter_open(entry):
+    if linkable_counter(snapshot, entry):
         return dict(effect, counter_token=token)
     return dict(effect, receipt_token=token) if result.get("delayed") else effect
 

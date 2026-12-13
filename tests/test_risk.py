@@ -114,6 +114,31 @@ class StudyTests(unittest.TestCase):
             self.assertEqual((home / "journal.sqlite").read_bytes(), original)
             self.assertFalse(remote.exists())
 
+    def test_recovered_unmarked_counter_cannot_link_or_block_next_offer(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, TRIAL)
+            token = journal.advise(db, COUNTER["before"])["pending"]
+            self.assertNotIn("counter_token", journal.confirm(db, token, COUNTER["result"]))
+            self.assertIsNone(journal.status(db)["awaiting_counter"])
+            with self.assertRaises(ValueError):
+                journal.advise(db, dict(COUNTER["follow"], counter_token=token))
+            follow = dict(COUNTER["follow"])
+            del follow["counter_token"]
+            self.act(db, follow, COUNTER["follow_intent"], COUNTER["settlement"])
+            journal.finish(db, self.shared, run, LEDGER)
+            result = study.evaluate(db)
+            self.assertEqual(result["arms"][TRIAL]["unscored"], 1)
+            self.assertEqual(result["observed"]["buy"]["unknown"]["haggle"]["scored"], 0)
+
+    def test_legacy_counter_does_not_offer_unusable_token(self):
+        with journal.journal(self.home) as db:
+            run = journal.start(db, self.shared)
+            snap = dict(run["board"], schema=board.V3)
+            db.execute("UPDATE runs SET snapshot=? WHERE id=?", (board.encode(snap), run["run"]))
+            self.assertNotIn("counter_token", self.counter(db))
+            self.assertIsNone(journal.status(db)["awaiting_counter"])
+            self.direct(db)
+
     def test_conflicting_category_and_unmarked_settlement(self):
         with journal.journal(self.home) as db:
             run = self.start(db, TRIAL)

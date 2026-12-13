@@ -329,7 +329,7 @@
       },
       "confirm": {
         "command": "confirm",
-        "do": "Use the actual action and outcome, even on a deviation. Record only immediate displayed totals. After improved or retained, keep the returned counter_token for a separate same-card observation. Never count a quote as settlement.",
+        "do": "Use the actual action and outcome, even on a deviation. Record only immediate displayed totals. After improved or retained, keep counter_token if returned for the separate same-card observation. A recovered unmarked or legacy counter has no link: record a clearly distinct next decision independently, never reconstruct an attempt. Never count a quote as settlement.",
         "next": [
           {
             "when": "success",
