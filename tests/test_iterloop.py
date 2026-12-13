@@ -517,6 +517,32 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.cli("confirm", token, data=result),
                          dict(delta_cash=7003, delta_profit=128, followed=False))
 
+    def test_buyer_trial_cli_pins_assignment_and_studies_only_this_cohort(self):
+        protocol = self.cli("instructions")
+        trial = protocol["buyer_trial"]
+        example = protocol["synthetic_only"]["buyer_trial"]
+        self.cli(*trial["start"], "--risk-trial", fail=True)
+        self.cli("start", "--buyer-trial", fail=True)
+        run = self.cli(*trial["start"])
+        arm = run["board"]["buyer_arm"]
+        self.assertIn(arm, trial["arms"])
+        self.assertIsNone(run["board"]["assignment"])
+        self.assertEqual(run["policy"], BASE)
+        self.assertEqual(self.cli("status")["risk_trial"], trial["id"])
+        self.cli(*trial["start"], fail=True)
+        self.cli(*trial["evaluation"]["command"], fail=True)
+        step = self.cli("advise", data=example["before"])
+        self.assertEqual(self.cli("status")["buyer_arm"], arm)
+        self.assertEqual(step["suggested_choice"], example[arm]["intent"]["choice"])
+        self.cli("attempt", step["pending"], data=example[arm]["intent"])
+        self.cli("confirm", step["pending"], data=example[arm]["result"])
+        closed = self.cli("finish", run["run"], "--closed-ranked", data=CLOSE)
+        self.assertFalse(closed["eligible_for_policy"])
+        result = self.cli(*trial["evaluation"]["command"])
+        self.assertEqual(result["arms"][arm]["assigned"], 1)
+        self.assertEqual(result["trial"], trial["id"])
+        self.assertEqual(self.cli("study")["arms"][BASE]["assigned"], 0)
+
     def test_demo_and_missing_attestation_cannot_start_or_write(self):
         demo = self.cli("demo")
         self.assertEqual(demo["later_action"], "haggle")

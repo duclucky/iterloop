@@ -6,7 +6,12 @@ RISK_V1 = "reserve-v1"
 RISK_V2 = "reserve-v2"
 RISK_V3 = "reserve-v3"
 RISK = "reserve-v4"
-EXIT_TRIALS = (RISK_V3, RISK)
+BUYERS = "buyers-v1"
+BUYER_ARMS = ("hire", "no_hire")
+BUYER_FEE = 9000
+BUYER_WINDOW = 105
+CAPITAL_TRIALS = (RISK, BUYERS)
+EXIT_TRIALS = (RISK_V3, *CAPITAL_TRIALS)
 RISK_TRIALS = (RISK_V1, RISK_V2, *EXIT_TRIALS)
 LATE_START = 841
 POLICIES = (BASE, TRIAL)
@@ -257,6 +262,16 @@ def observe(state, *, version=None):
     elif state.get("kind") == "full_set" and "set_menu" in state:
         keys += ("set_menu",)
     risk = version in RISK_TRIALS
+    if version == BUYERS and state.get("kind") == "staff":
+        require("decline" in state.get("feasible", []), "verify and include the free no-hire option")
+        if "traffic" in state:
+            keys += ("traffic",)
+            terms = state["traffic"]
+            fields(terms, ("fee", "from_pct", "to_pct", "safe_game_fee"))
+            integer(terms["fee"], 1)
+            integer(terms["from_pct"], 0, 100)
+            integer(terms["to_pct"], 0, 100)
+            require(type(terms["safe_game_fee"]) is bool, "expected explicit in-game fee check")
     if version in EXIT_TRIALS and state.get("kind") == "sell" and "exit" in state:
         keys += ("exit",)
         terms = state["exit"]
@@ -355,13 +370,25 @@ def late_allocation(state, bounds, used):
                 exception=eligible)
 
 
-def recommend(state, policy, snapshot, *, release_used=False):
+def buyer_opportunity(state, arm, used):
+    terms = state.get("traffic", {})
+    checks = dict(first=not used, enabled="buyers" in state["feasible"],
+                  terms=terms == dict(fee=BUYER_FEE, from_pct=55, to_pct=75, safe_game_fee=True),
+                  inventory=state["stock"] >= 6, liquidity=state["cash"] >= 10 * BUYER_FEE,
+                  runway=state["day"] + BUYER_WINDOW <= 1260)
+    return dict(arm=arm, eligible=all(checks.values()), checks=checks)
+
+
+def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False):
     risk = snapshot.get("risk_trial") in RISK_TRIALS
     bundle = observe(state, version=snapshot.get("risk_trial"))
     require(policy in POLICIES, "unknown policy")
     trial = snapshot.get("assignment")
     require(not (risk and trial), "cannot mix risk and discovery trials")
-    late = snapshot.get("risk_trial") == RISK and state["day"] >= LATE_START
+    late = snapshot.get("risk_trial") in CAPITAL_TRIALS and state["day"] >= LATE_START
+    buyers = snapshot.get("risk_trial") == BUYERS
+    if buyers:
+        require(policy == BASE and snapshot.get("buyer_arm") in BUYER_ARMS, "invalid buyer trial assignment")
     change = None
     if trial and trial["arm"] == "candidate" and trial["rule"]["kind"] == state["kind"]:
         change = trial["rule"]["choice"]
@@ -371,6 +398,12 @@ def recommend(state, policy, snapshot, *, release_used=False):
                   "choice_codes": CHOICES[state["kind"]]}
         if change and event_exposed(state, change):
             advice["suggested_choice"] = change
+        if buyers and state["kind"] == "staff":
+            traffic = buyer_opportunity(state, snapshot["buyer_arm"], buyer_used)
+            hire = traffic["eligible"] and traffic["arm"] == "hire"
+            advice.update(traffic=traffic, suggested_choice="buyers" if hire else "decline",
+                          reason="One in-game buyer hire; duration and efficacy unknown." if hire
+                          else "No hire: control arm or failed eligibility check.")
         if "set_menu" in state:
             advice["set_offers"] = set_offers(state)
             bundle = bundle_choice(dict(state, offers=advice["set_offers"]))
@@ -484,6 +517,12 @@ def verify(state, decision, result):
     valid = {"accept": ("settled",), "pass": ("passed",),
              "haggle": ("improved", "retained", "walked"), "review": ("verified",)}
     require(outcome in valid[action], "action and outcome disagree")
+    if "traffic" in decision:
+        require(choice == "decline" or choice == decision["suggested_choice"] == "buyers",
+                "out-of-scope hire; stop and reconcile")
+        fee = state["traffic"]["fee"] if choice == "buyers" else 0
+        require(result["stock"] == state["stock"] and result["cash"] == state["cash"] - fee,
+                "staff cash or stock mismatch; stop and reconcile")
     if action == "pass" or outcome == "walked":
         require((result["cash"], result["stock"]) == (state["cash"], state["stock"]),
                 "unexpected movement without a trade; reconcile or stop")

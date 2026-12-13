@@ -9,7 +9,8 @@ from uuid import uuid4
 
 from . import board
 from .board import encode, parse
-from .policy import BASE, BUNDLES, CHOICES, EXIT_TRIALS, FREE_REFUSALS, LIMIT, RISK, TARGET, TRIAL
+from .policy import BASE, BUNDLES, BUYERS, BUYER_ARMS, CAPITAL_TRIALS, CHOICES, EXIT_TRIALS
+from .policy import FREE_REFUSALS, LIMIT, RISK, TARGET, TRIAL
 from .policy import fields, integer, lot_key, recommend, require, reserve, verify
 
 
@@ -123,6 +124,7 @@ def status(db):
         "awaiting_counter": step["token"] if entry and linkable_counter(snap, entry) else None,
         "assignment": snap.get("assignment"),
         "risk_trial": snap.get("risk_trial"),
+        "buyer_arm": snap.get("buyer_arm"),
         "retry_finish": published(run),
         "revision": snap["revision"], "steps": step["seq"] if step else 0,
         "last": entry,
@@ -130,11 +132,15 @@ def status(db):
     }
 
 
-def start(db, shared, *, risk_trial=False):
+def start(db, shared, *, risk_trial=False, buyer_trial=False):
+    require(not (buyer_trial and risk_trial), "choose just one trial")
     require(not active(db), "run already active; check status")
     snap = board.aggregate(board.read_board(shared), include_diagnostics=False)
     run_id = uuid4().hex
-    if risk_trial:
+    if buyer_trial:
+        policy = BASE
+        snap.update(risk_trial=BUYERS, buyer_arm=secrets.choice(BUYER_ARMS), assignment=None)
+    elif risk_trial:
         policy = secrets.choice((BASE, TRIAL))
         snap.update(risk_trial=RISK, assignment=None)
     else:
@@ -212,14 +218,22 @@ def release_used(db, run_id):
     return False
 
 
+def buyer_used(db, run_id):
+    # Consume the first eligible offer even when a marked refusal advanced without proof.
+    rows = db.execute("SELECT entry FROM steps WHERE run=? AND pending=0", (run_id,))
+    return any(parse(row["entry"])["advice"].get("traffic", {}).get("eligible") for row in rows)
+
+
 def _reserve(db, run, step, state, *, counter_step=None):
     snapshot = parse(run["snapshot"])
     if snapshot.get("schema") != board.SCHEMA and type(state) is dict:
         require(state.get("kind") not in BUNDLES and "customer_type" not in state,
                 "finish the earlier journal using its original observation format")
     bulk = type(state) is dict and state.get("kind") in ("lot", "wholesale")
-    used = bulk and snapshot.get("risk_trial") == RISK and release_used(db, run["id"])
-    advice = recommend(state, run["policy"], snapshot, release_used=used)
+    used = bulk and snapshot.get("risk_trial") in CAPITAL_TRIALS and release_used(db, run["id"])
+    staff = type(state) is dict and state.get("kind") == "staff" and snapshot.get("risk_trial") == BUYERS
+    advice = recommend(state, run["policy"], snapshot, release_used=used,
+                       buyer_used=staff and buyer_used(db, run["id"]))
     if "lot_card" in state.get("exit", {}):
         price = available_lot_price(db, run["id"], state["exit"]["lot_card"])
         advice["exit_analysis"]["lot_price"] = price
@@ -248,6 +262,9 @@ def attempt(db, token, intent):
         fields(intent, ("action", "choice"))
         require(intent["action"] == "review" and intent["choice"] in CHOICES[state["kind"]],
                 "expected review and a known choice for this event")
+        if "traffic" in entry["advice"]:
+            require(intent["choice"] in ("decline", entry["advice"]["suggested_choice"]),
+                    "only one eligible buyer hire in the hire arm; otherwise decline")
     else:
         fields(intent, ("action",))
         require(intent["action"] in state["actions"], "action not offered")
@@ -290,7 +307,7 @@ def confirm(db, token, result):
     run = current(db)
     step, entry = pending_step(db, run, token)
     snapshot = parse(run["snapshot"])
-    if snapshot.get("risk_trial") == RISK and type(result) is dict and "isolated_worth" in result:
+    if snapshot.get("risk_trial") in CAPITAL_TRIALS and type(result) is dict and "isolated_worth" in result:
         result = result.copy()
         entry["isolated_worth"] = result.pop("isolated_worth")
     if snapshot.get("risk_trial") in EXIT_TRIALS and type(result) is dict and "lot_prices" in result:

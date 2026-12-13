@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v10, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v11, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -224,3 +224,16 @@ Ván mới dùng `reserve-v4`. Xem riêng từng nhóm cũ bằng `study --trial
 hoặc thay phiên bản bằng `reserve-v1` hay `reserve-v2`. Trong `exits`, ưu tiên mức thay đổi lợi nhuận
 hiển thị ngay sau quyết định, tách khỏi tiền thu về và lợi nhuận cuối ván.
 Giá tham chiếu cuối cùng không chứng minh giá trị chốt sổ.
+
+### Thử nghiệm thuê người thu hút khách mua
+
+Chỉ khi được phép thử trên ván mới, dùng `--buyer-trial` **thay cho**
+`--risk-trial`. Kiểm tra `buyers-v1` và `buyer_arm`; không bốc lại.
+Hai nhóm dùng cùng quy tắc `reserve-v4` và mua thẳng khi biên mỏng.
+Chỉ nhóm `hire` được thuê một lần ở cơ hội đầu tiên đủ điều kiện:
+phí một lần 90 đô trong game, Buyers 55% → 75%, ít nhất 6 thẻ, có từ
+900 đô và đủ tiền cho các nghĩa vụ khác, muộn nhất ngày 1155. Không
+dùng tiền thật. Còn lại chọn từ chối miễn phí nếu thấy rõ.
+Xem [điều kiện và ví dụ](README.md#optional-buyer-traffic-trial).
+Giữa các ván dùng `study --trial buyers-v1`. Không suy ra thời hạn hay
+hiệu quả từ tiền thu về, dữ liệu thiếu hoặc tỷ lệ trên nút.
