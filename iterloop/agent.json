@@ -176,7 +176,7 @@
             "to": "observe"
           },
           {
-            "when": "No active journal and verified normal ranked session within scope",
+            "when": "No active journal and a verified normal ranked run within scope is still open for decisions",
             "to": "start"
           },
           {
@@ -196,10 +196,18 @@
         ]
       },
       "observe": {
-        "do": "Read day, shop cash, total stock, displayed profit and the current decision. Record opening first if witnessed. Do not send hidden or guessed inputs.",
+        "do": "Read day, shop cash, total stock, displayed profit and the current decision. Record opening first if witnessed. At the closing ledger, check status.steps and status.pending. Never backfill an empty journal.",
         "next": [
           {
-            "when": "Closing ledger visible and no pending step",
+            "when": "Closing ledger visible and status.steps == 0",
+            "to": "exclude"
+          },
+          {
+            "when": "Closing ledger visible and status.pending is present",
+            "to": "reconcile"
+          },
+          {
+            "when": "Closing ledger visible and status.steps >= 1 and no pending step",
             "to": "close"
           },
           {

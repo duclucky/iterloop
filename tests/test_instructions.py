@@ -77,3 +77,16 @@ class ProtocolTests(unittest.TestCase):
                 journal.confirm(db, step["pending"], example["after"])
             result = journal.finish(db, shared, run["run"], examples["ledger"])
             self.assertEqual(result["evidence"], "partial")
+
+    def test_ledger_without_observations_archives_empty_journal(self):
+        edges = self.protocol["workflow"]["states"]["observe"]["next"]
+        self.assertEqual(edges[0], {"when": "Closing ledger visible and status.steps == 0",
+                                    "to": "exclude"})
+        with TemporaryDirectory() as tmp, journal.journal(Path(tmp)) as db:
+            shared = Path(tmp) / "board"
+            shared.mkdir()
+            run = journal.start(db, shared)
+            self.assertEqual(journal.status(db)["steps"], 0)
+            journal.exclude(db, run["run"])
+            self.assertFalse(journal.status(db)["active"])
+            self.assertEqual(board.read_board(shared), [])
