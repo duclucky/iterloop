@@ -66,6 +66,22 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(set(observation["trade"]["kinds"]), set(policy.KINDS))
         self.assertEqual(tuple(observation["trade"]["customer_types"]), policy.CUSTOMERS)
 
+    def test_recovery_has_no_replay_transition(self):
+        states = self.protocol["workflow"]["states"]
+        paths = {name: [edge["to"] for edge in spec.get("next", [])]
+                 for name, spec in states.items()}
+        self.assertEqual([k for k in paths if "act" in paths[k]], ["attempt"])
+        self.assertEqual([k for k in paths if "attempt" in paths[k]], ["advise"])
+        self.assertEqual(set(paths["reconcile"]), {"stop", "confirm", "exclude"})
+        self.assertEqual(paths["exclude"], ["stop"])
+        self.assertEqual(states["reconcile"]["command"], "status")
+        self.assertEqual(states["attempt"]["command"], "attempt")
+        scenario = self.protocol["synthetic_only"]["uncertain_purchase"]
+        for path in (scenario["unresolved_path"], scenario["if_later_independently_verified"]["path"],
+                     scenario["if_permanently_unverifiable_and_explicitly_abandoned"]):
+            for current, following in zip(path, path[1:]):
+                self.assertIn(following, paths[current])
+
     def test_examples_round_trip_in_isolated_journal(self):
         examples = self.protocol["synthetic_only"]
         with TemporaryDirectory() as tmp, journal.journal(Path(tmp)) as db:
@@ -77,6 +93,8 @@ class ProtocolTests(unittest.TestCase):
                 step = journal.advise(db, example["before"])
                 if kind in policy.BUNDLES:
                     self.assertEqual(step["suggested_choice"], example["after"]["choice"])
+                intent = {k: v for k, v in example["after"].items() if k in ("action", "choice")}
+                journal.attempt(db, step["pending"], intent)
                 result = journal.confirm(db, step["pending"], example["after"])
                 if kind == "event":
                     journal.receipt(db, result["receipt_token"], examples["receipt"])

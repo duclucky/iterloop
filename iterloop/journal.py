@@ -125,12 +125,36 @@ def advise(db, state):
     return {"step": seq, "pending": token, **advice}
 
 
-def confirm(db, token, result):
-    run = current(db)
+def pending_step(db, run, token):
     step = last(db, run)
     require(step and step["pending"] and step["token"] == token, "no matching pending step")
-    entry = parse(step["entry"])
+    return step, parse(step["entry"])
+
+
+def attempt(db, token, intent):
+    step, entry = pending_step(db, current(db), token)
+    require("attempt" not in entry, "attempt already marked; do not act again, check status")
+    state = entry["before"]
+    if state["kind"] in CHOICES:
+        fields(intent, ("action", "choice"))
+        require(intent["action"] == "review" and intent["choice"] in CHOICES[state["kind"]],
+                "expected review and a known choice for this event")
+    else:
+        fields(intent, ("action",))
+        require(intent["action"] in state["actions"], "action not offered")
+    entry["attempt"] = intent
+    db.execute("UPDATE steps SET entry=? WHERE run=? AND seq=?",
+               (encode(entry), step["run"], step["seq"]))
+    return {"step": step["seq"], "marked": True}
+
+
+def confirm(db, token, result):
+    run = current(db)
+    step, entry = pending_step(db, run, token)
     effect = verify(entry["before"], entry["advice"], result)
+    if "attempt" in entry:
+        require(all(result[k] == v for k, v in entry["attempt"].items()),
+                "result conflicts with marked attempt; stop and reconcile")
     if result.get("delayed"):
         require(parse(run["snapshot"]).get("schema") == board.SCHEMA,
                 "delayed receipts require a new v4 journal")

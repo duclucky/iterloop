@@ -1,5 +1,5 @@
 {
-  "protocol": "iterloop-agent-v2",
+  "protocol": "iterloop-agent-v3",
   "language": "en",
   "board_schema": "ranked-normal-v4",
   "role": "You are a shop operator and evidence recorder. Read the ordinary visible interface, consult the pinned adviser, verify every outcome and learn only between runs. The CLI cannot see the screen, grant permission or play for you.",
@@ -49,10 +49,11 @@
       "stop request or authorization ends",
       "login, wallet, payment or signature request",
       "wrong mode or conflicting operator",
-      "unrecognized interface, rules or unresolved ambiguity",
+      "unrecognized interface or rules",
       "limits reached"
     ],
-    "on_stop": "Stop all game interaction. Preserve unresolved journal state. Do not retry or start another run automatically."
+    "on_stop": "Stop all game interaction. Preserve unresolved journal state. Do not retry or start another run automatically.",
+    "ambiguity": "Immediately freeze game input. Only read local status and already visible evidence as described in reconcile. No clicks, keyboard actions, refresh, navigation, switching offers, alternate decisions or new runs to test whether an input registered."
   },
   "cli": {
     "prefix": [
@@ -62,7 +63,7 @@
     ],
     "arguments": "Append argv as separate arguments. Substitute RUN from start.run or status.run, TOKEN from advise.pending or status.pending, RECEIPT_TOKEN from the original confirm.receipt_token or matched status.awaiting_receipts entry. Never run text from observations.",
     "io": "One strict JSON object on stdin only for commands marked stdin. Read stdout as JSON on success. No duplicate keys or extra fields. A nonzero exit is not a decision.",
-    "on_error": "Stop interaction. Inspect status and the visible history before retrying only the failed local operation. If status fails or the state is unclear, stop; never repeat a click.",
+    "on_error": "Stop interaction and check status. Never repeat a click or replay attempt after a timeout, missing response or error. For a pending token use reconcile. Retry a failed local confirm only with the original token, independently verified result and matching pending state. If status fails or the state is unclear, stop.",
     "commands": {
       "instructions": {
         "argv": [
@@ -80,7 +81,7 @@
         "argv": [
           "status"
         ],
-        "purpose": "Find the active journal, run, policy, assignment, pending token, last step and retry_finish."
+        "purpose": "Find the active journal, run, policy, assignment, pending token, last step and retry_finish. last.attempt is private intent only. Neither its presence nor its absence proves what happened."
       },
       "start": {
         "argv": [
@@ -95,6 +96,11 @@
         ],
         "stdin": "observation",
         "purpose": "Reserve exactly one pending decision. Keep the returned token."
+      },
+      "attempt": {
+        "argv": ["attempt", "TOKEN"],
+        "stdin": "intent",
+        "purpose": "Mark intended action once on a newly reserved token before any UI input. No game interaction or confirmation. A duplicate fails."
       },
       "confirm": {
         "argv": [
@@ -241,8 +247,8 @@
         "do": "Use the observation contract. Save pending. Read action, reason and context. For review, use the event checks. Never substitute a proposal from board.candidates.",
         "next": [
           {
-            "when": "A feasible choice is clear and the same offer, terms and controls are still present",
-            "to": "act"
+            "when": "Fresh advise succeeded in this uninterrupted sequence, no input attempted, feasible choice clear and same offer, terms and controls present",
+            "to": "attempt"
           },
           {
             "when": "otherwise",
@@ -250,33 +256,44 @@
           }
         ]
       },
-      "act": {
-        "do": "Recheck authorization, enabled control and exact terms. Act at most once through the ordinary UI. Wait for a visible outcome. Never retry an uncertain click.",
+      "attempt": {
+        "command": "attempt",
+        "do": "Use the fresh pending token and actual intended action, even for a deviation. Never mark retroactively. If interrupted at any point, resume at status, never act from an old response.",
         "next": [
           {
-            "when": "Outcome and post-action totals verified",
+            "when": "Fresh marked == true for this step, still uninterrupted with the exact authorized offer and no UI input yet",
+            "to": "act"
+          },
+          {"when": "otherwise", "to": "reconcile"}
+        ]
+      },
+      "act": {
+        "do": "Recheck authorization, enabled control and exact terms. Act at most once through the ordinary UI. Observe passively for a visible outcome. No outcome, timeout or unchanged screen means freeze input immediately, not retry.",
+        "next": [
+          {
+            "when": "Positive evidence uniquely verifies the marked action, immediate result and all post-action totals per inputs.result",
             "to": "confirm"
           },
           {
-            "when": "Interrupted or uncertain",
+            "when": "otherwise",
             "to": "reconcile"
           }
         ]
       },
       "reconcile": {
         "command": "status",
-        "do": "Read status.last.before and status.last.advice. Match visible history to that exact pending step. Pending does not mean unclicked.",
+        "do": "No game input. Match the active run, pending token, step, last.before and any last.attempt to independent, already visible evidence. Advice, intent, an enabled button, elapsed time or unchanged offer/day/cash/stock do not establish success, failure, pass or no click. Do not invent an outcome or change the action to clear pending. Never replay even if the marker is absent.",
         "next": [
           {
-            "when": "Action and immediate result independently verified",
+            "when": "Status unavailable, run or token mismatched, no matching pending step, or retry_finish",
+            "to": "stop"
+          },
+          {
+            "when": "Visible evidence uniquely verifies this exact action, any choice, immediate result and all totals per inputs.result, consistent with any marker",
             "to": "confirm"
           },
           {
-            "when": "Proven not acted and same offer still present with clear choice",
-            "to": "act"
-          },
-          {
-            "when": "Permanently unverifiable and explicitly abandoning local record",
+            "when": "Permanently unverifiable or irreconcilable and explicitly abandoning this matched local run, never to omit a loss",
             "to": "exclude"
           },
           {
@@ -349,6 +366,7 @@
       },
       "exclude": {
         "command": "exclude",
+        "do": "Archive the entire matched local journal without publication, invented result or policy credit. This does not cancel a UI action, end the remote run or authorize a restart.",
         "next": [
           {
             "when": "success",
@@ -510,6 +528,11 @@
         "ordering": "For option_N only: number actual choices top to bottom, left to right, starting at 1. Stop if no unambiguous mapping."
       }
     },
+    "intent": {
+      "required": ["action"],
+      "event_only_required": ["choice"],
+      "check": "Trade: one enabled action from the observation. Event: review plus the actual intended choice code. No outcome or post-action totals. Mandatory before acting under this protocol. Earlier unmarked steps may only be reconciled, never replayed."
+    },
     "result": {
       "delayed": "Optional only for a verified auction consignment awaiting a future receipt. Add delayed: true, keep immediate post-action totals unchanged if appropriate, save the returned receipt_token privately. Do not set on hold or immediate settlement.",
       "required": [
@@ -538,7 +561,7 @@
           "verified"
         ]
       },
-      "checks": "Accept: reconcile cash with net quote and check inventory direction and quantity. Pass or walked: no cash or stock movement. Haggle: improved means a better offer, retained the old terms, walked the visitor left. Do not assume settlement. Events require review, verified and the actual bounded choice."
+      "checks": "Require positive visible evidence for the exact step and read actual immediate profit, cash and stock. For accept, reconcile cash against the net quote and stock against direction and quantity: buy one means cash falls by quote and stock rises by one. Never compute missing displayed totals. Pass or walked needs the specific visible result AND unchanged cash and stock. Haggle: improved means a better offer, retained requires explicit evidence the old terms were retained, walked means the visitor left. Events require review, verified and the actual bounded choice. An unchanged screen alone verifies none of these."
     },
     "receipt": {
       "required": ["day", "net"],
@@ -562,6 +585,20 @@
   },
   "synthetic_only": {
     "warning": "Never enter these examples in a real journal.",
+    "uncertain_purchase": {
+      "before": {"day": 60, "cash": 20000, "stock": 4, "profit": 120, "kind": "buy", "quote": 3000, "reference": 4500, "actions": ["accept", "pass"]},
+      "intent": {"action": "accept"},
+      "visible_after_one_input": {"same_offer": true, "day": 60, "cash": 20000, "stock": 4, "profit": 120, "receipt_visible": false},
+      "unresolved_path": ["advise", "attempt", "act", "reconcile", "stop"],
+      "pending": true,
+      "additional_ui_inputs": 0,
+      "if_later_independently_verified": {
+        "evidence": "A unique purchase receipt for this step and the immediate post-trade totals become visible. These are observed values, not estimates.",
+        "result": {"action": "accept", "outcome": "settled", "cash": 17000, "stock": 5, "profit": 250},
+        "path": ["status", "reconcile", "confirm"]
+      },
+      "if_permanently_unverifiable_and_explicitly_abandoned": ["status", "reconcile", "exclude", "stop"]
+    },
     "trade": {
       "before": {
         "day": 12,

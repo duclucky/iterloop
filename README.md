@@ -61,6 +61,39 @@ checks structure and consistency, **not** provenance. A trusted agent must
 verify the normal signed-in ranked UI and closing ledger. Anyone with write
 access can fabricate records. Git authorship is not anonymous.
 
+## Recovering a pending decision
+
+For a new decision under protocol v3, call `python3 -m iterloop attempt TOKEN`
+**once before** any UI input, using the token just returned by `advise`.
+Send only the intended action on stdin, e.g. `{"action":"accept"}` or
+`{"action":"review","choice":"hold"}`. The local marker records intent,
+not a click or result. Only a fresh success in that uninterrupted sequence
+can precede a single input. Never re-use the response after a restart.
+The CLI does not see or control the UI. Older clients can still confirm
+unmarked steps, so a missing marker never proves it is safe to act.
+
+**If the screen stays the same after a click, stop all UI input.** Do not
+retry, refresh, choose another action or assume the click failed.
+
+1. Read `python3 -m iterloop status`. Match the run, pending token, step,
+   `last.before` and, if present, `last.attempt`. Keep the original client
+   and journal pinned. Do not add a marker retroactively.
+2. Only consider evidence already visible in the normal interface. For a
+   single-card purchase, verify the exact purchase, cash down by the net
+   quote, stock up by one and the displayed immediate profit. If verified,
+   `confirm TOKEN` once with the observed result. A closing ledger alone
+   cannot establish an earlier action. Never substitute a pass, a zero
+   delta or a calculated result to clear the token.
+3. If still uncertain, leave the step pending and stop. No further advice
+   or finish is possible while pending. Only if permanently unverifiable
+   and explicitly abandoning the local record, use
+   `python3 -m iterloop exclude RUN` with the matched run ID. This archives
+   the entire journal locally without a board entry or policy credit.
+   It neither cancels the remote action nor authorizes another run.
+
+See `synthetic_only.uncertain_purchase` in `python3 -m iterloop instructions`
+for separate unresolved, verified and excluded paths.
+
 ## Which evidence counts
 
 A closing ledger is not proof that a policy produced the result. The board's

@@ -490,6 +490,66 @@ class JournalTests(unittest.TestCase):
             self.assertEqual(closed["evidence"], "deviation")
             self.assertEqual(closed["contexts"]["auction"]["choices"], {"hold": 1})
 
+    def test_unchanged_purchase_stays_pending_until_explicit_local_exclusion(self):
+        case = self.cli("instructions")["synthetic_only"]["uncertain_purchase"]
+        run = self.cli("start", "--authorized-ranked")["run"]
+        token = self.cli("advise", data=case["before"])["pending"]
+        self.cli("attempt", "stale", data=case["intent"], fail=True)
+        for bad in (dict(action="haggle"), dict(action="accept", note="ignored"), {}):
+            self.cli("attempt", token, data=bad, fail=True)
+        self.assertEqual(self.cli("attempt", token, data=case["intent"]), dict(step=1, marked=True))
+        self.cli("attempt", token, data=case["intent"], fail=True)
+        self.cli("attempt", token, data=dict(action="pass"), fail=True)
+        self.cli("advise", data=case["before"], fail=True)
+        visible = case["visible_after_one_input"]
+        unchanged = {key: visible[key] for key in ("cash", "stock", "profit")}
+        for action, outcome in (("accept", "settled"), ("pass", "passed")):
+            self.cli("confirm", token, data=dict(unchanged, action=action, outcome=outcome), fail=True)
+        self.cli("finish", run, "--closed-ranked", data=CLOSE, fail=True)
+        self.cli("exclude", "wrong", fail=True)
+        status = self.cli("status")
+        self.assertEqual(status["pending"], token)
+        self.assertEqual(status["last"]["attempt"], case["intent"])
+        self.assertNotIn("after", status["last"])
+        self.cli("exclude", run)
+        self.assertEqual(self.cli("status")["latest"], dict(id=run, state="excluded"))
+        self.cli("confirm", token, data=case["if_later_independently_verified"]["result"], fail=True)
+        self.assertEqual(board.read_board(self.shared), [])
+
+    def test_matched_later_evidence_confirms_original_step_once(self):
+        case = self.cli("instructions")["synthetic_only"]["uncertain_purchase"]
+        run = self.cli("start", "--authorized-ranked")["run"]
+        token = self.cli("advise", data=case["before"])["pending"]
+        self.cli("attempt", token, data=case["intent"])
+        result = case["if_later_independently_verified"]["result"]
+        self.assertEqual(self.cli("status")["pending"], token)
+        self.cli("confirm", token, data=result)
+        self.cli("confirm", token, data=result, fail=True)
+        self.cli("attempt", token, data=case["intent"], fail=True)
+        self.cli("finish", run, "--closed-ranked", data=CLOSE)
+        record, = board.read_board(self.shared)
+        self.assertEqual(record["contexts"]["buy"]["seen"], 1)
+        self.assertNotIn("attempt", board.encode(record))
+        self.assertNotIn(token, board.encode(record))
+
+    def test_event_intent_matches_bounded_choice_and_allows_policy_deviation(self):
+        with journal.journal(self.home) as db:
+            journal.start(db, self.shared)
+            token = journal.advise(db, EVENT)["pending"]
+            for bad in (dict(action="review"), dict(action="review", choice="invalid"),
+                        dict(action="accept", choice="auction")):
+                with self.assertRaises(ValueError):
+                    journal.attempt(db, token, bad)
+            journal.attempt(db, token, dict(action="review", choice="hold"))
+            with self.assertRaises(ValueError):
+                journal.confirm(db, token, dict(HELD, choice="auction"))
+            journal.confirm(db, token, HELD)
+            step = journal.advise(db, dict(OFFER, day=200, actions=["accept", "pass"]))
+            journal.attempt(db, step["pending"], dict(action="pass"))
+            effect = journal.confirm(db, step["pending"], dict(action="pass", outcome="passed",
+                                                               cash=50000, stock=2, profit=-12))
+            self.assertFalse(effect["followed"])
+
     def test_persistent_cli_roundtrip_and_recovery(self):
         run = self.cli("start", "--authorized-ranked")["run"]
         self.cli("start", "--authorized-ranked", fail=True)

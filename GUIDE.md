@@ -51,7 +51,10 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút trước khi bấm **một lần**. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
+   nút. Với quy trình v3, trước khi bấm, gửi hành động dự định vào
+   `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
+   `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
+   ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
    ghi đúng hành động thực; ván lệch chiến thuật không dùng để nâng cấp.
 4. Xác minh UI sau bước đó. Gửi JSON vào `python3 -m iterloop confirm TOKEN`,
    thay TOKEN bằng giá trị `pending`. Ví dụ sau khi mua một thẻ:
@@ -156,8 +159,13 @@ Không tự chơi thêm để đủ mẫu.
 
 `status` hiển thị bước cuối. Nếu `retry_finish` là true, kết quả đã lên bảng
 nhưng sổ riêng chưa đóng; chạy lại `finish` với cùng số liệu, cờ và thư mục bảng.
-Nếu còn `pending`, đối chiếu lịch sử hiển thị trước
-khi ghi kết quả; không tự bấm lại. Nếu không xác minh được, dừng; chỉ dùng
+Nếu bấm mua mà đề nghị, ngày, tiền và số thẻ không đổi, dừng thao tác.
+Không tải lại trang, bấm lại, chọn bỏ qua hay đoán kết quả. Kiểm tra
+`pending`, `last.before` và `last.attempt` nếu có. Dấu này chỉ ghi ý định;
+thiếu dấu cũng không chứng minh chưa bấm. Không bổ sung dấu sau sự kiện.
+Chỉ xác nhận khi có bằng chứng hiển thị đúng giao dịch và đủ số liệu
+ngay sau đó (mua một thẻ: tiền giảm đúng giá ròng, kho tăng một thẻ,
+đọc số lãi thực tế). Nếu chưa rõ, giữ bước chờ và dừng; chỉ dùng
 `python3 -m iterloop exclude RUN` để lưu riêng ván không thể xác minh. Không dùng
 để loại ván xấu. Lỗi ghi sổ: kiểm tra `status`, chỉ thử lại **lệnh ghi sổ** với
 cùng dữ liệu sau khi đối chiếu. Không xóa bảng riêng hay chia sẻ sổ cục bộ.
