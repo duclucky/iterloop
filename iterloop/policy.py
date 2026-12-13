@@ -144,6 +144,35 @@ def authentication(state):
     return analysis, winners[0] if len(winners) == 1 else None
 
 
+def set_offers(state):
+    """Translate visible set terms to ordinary offers, without repricing either button."""
+    menu = state["set_menu"]
+    enabled = state.get("feasible", [])
+    keys = ["references"]
+    if "all" in enabled:
+        keys.append("all_quote")
+    if "half" in enabled:
+        keys.extend(("half_quote", "dearest"))
+    require(len(keys) > 1 and "keep" in enabled, "include enabled set sales and Keep them")
+    fields(menu, keys)
+    refs = menu["references"]
+    require(type(refs) is list and 0 < len(refs) <= state["stock"],
+            "list every card in the offered set, not the entire inventory")
+    for value in refs:
+        integer(value, 1)
+    total = sum(refs)
+    integer(total, 1)
+    offers = {}
+    if "all" in enabled:
+        offers["all"] = dict(quote=menu["all_quote"], reference=total, quantity=len(refs))
+    if "half" in enabled:
+        count = menu["dearest"]
+        integer(count, 1, len(refs))
+        offers["half"] = dict(quote=menu["half_quote"], reference=sum(sorted(refs)[-count:]),
+                              quantity=count)
+    return offers
+
+
 def bundle_choice(state, floor=0):
     kind, offers = state["kind"], state["offers"]
     fallback = CHOICES[kind][-1]
@@ -225,6 +254,8 @@ def observe(state, *, version=None):
         keys += ("offers",)
         if version in (RISK_V2, *EXIT_TRIALS) and state["kind"] == "wholesale" and "pool_references" in state:
             keys += ("pool_references",)
+    elif state.get("kind") == "full_set" and "set_menu" in state:
+        keys += ("set_menu",)
     risk = version in RISK_TRIALS
     if version in EXIT_TRIALS and state.get("kind") == "sell" and "exit" in state:
         keys += ("exit",)
@@ -340,6 +371,9 @@ def recommend(state, policy, snapshot, *, release_used=False):
                   "choice_codes": CHOICES[state["kind"]]}
         if change and event_exposed(state, change):
             advice["suggested_choice"] = change
+        if "set_menu" in state:
+            advice["set_offers"] = set_offers(state)
+            bundle = bundle_choice(dict(state, offers=advice["set_offers"]))
         if bundle:
             advice["suggested_choice"] = bundle
             advice["reason"] = "Largest positive executable net edge, or no trade if none."
@@ -462,7 +496,8 @@ def verify(state, decision, result):
         else:
             require(quantity > 0 and price > 0, "bundle trade direction mismatch")
             require(choice != "best_two" or quantity == 2, "expected exactly two cards")
-            offer = state.get("offers", {}).get(choice)
+            offers = set_offers(state) if "set_menu" in state else state.get("offers", {})
+            offer = offers.get(choice)
             if offer:
                 require((quantity, price) == (offer["quantity"], offer["quote"]),
                         "bundle totals do not reconcile")

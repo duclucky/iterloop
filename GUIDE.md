@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v9, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v10, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -97,8 +97,12 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
   chính xác để so sánh mọi cặp. Không suy từ phần trăm hay coi chênh lệch
   là lãi. Thiếu dữ liệu hoặc không xác định được phương án tốt hơn thì tự xét.
 - `full_set`: bán hết bộ = `all`, bán phần được chỉ định = `half`, giữ = `keep`.
-  Chỉ thêm `offers` khi biết giá ròng, giá sổ và số thẻ chính xác của từng gói
-  khả thi. Không chia đôi theo suy đoán. Xem [ví dụ](README.md#reading-the-visible-choices-v4).
+  Dùng [`set_menu`](README.md#capturing-set-bids) thay `offers` khi thấy đủ
+  giá tham chiếu của từng thẻ trong bộ và biết rõ “Dearest N” theo giá này.
+  Chép riêng từng giá trên nút, không bỏ hay sửa giá vì phép tính phần trăm
+  lệch một xu. Không tự chia đôi. Nếu không rõ, chỉ dùng `offers` khi biết
+  chính xác mọi giá và số lượng, nếu không thì tự xét. Khi xác nhận, tiền
+  và số thẻ phải khớp tuyệt đối. Tiền thu về không phải thay đổi lợi nhuận.
 - `auction`: ký gửi = `auction`, giữ = `hold`. Khi chờ thanh toán, thêm
   `"delayed":true` vào kết quả xác nhận và giữ riêng `receipt_token`. Khi nhận
   tiền, đối chiếu `status.awaiting_receipts`, gửi ngày và tiền ròng sau phí

@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v9, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v10, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -222,13 +222,50 @@ the full reference. Synthetic observations:
 Include every feasible trade and the no-trade code. If only the no-trade
 code is feasible, use `"offers":{}` to suggest that code. With exact totals
 the adviser suggests the largest positive net edge against reference
-or no trade if none. Positive ties need review. If only the wholesale pair
-is unidentified, see the [bounded comparison](#unidentified-wholesale-pair).
+or no trade if none. Positive ties need review. If a full-set menu lists
+individual references, see [capturing set bids](#capturing-set-bids).
+If only the wholesale pair is unidentified, see the
+[bounded comparison](#unidentified-wholesale-pair).
 Otherwise, for uncertain totals or counts omit `offers` and review. Confirm as `review`,
 `verified`, with the actual `choice` and post-action totals. These menus
 do not count toward trade coverage or nominate rules.
 
-**Deferred auctions.** Confirm a consignment with the actual immediate
+### Capturing set bids
+
+Before `advise` or `advance.next`, copy each enabled button's **exact payout**
+in cents independently. Use `set_menu` instead of `offers` when the entire
+offered set is visible. Synthetic example:
+
+```json
+{"kind":"full_set","day":210,"cash":9000,"stock":9,"profit":-150,
+ "feasible":["all","half","keep"],
+ "set_menu":{"references":[1200,3400,1600,3400,400],
+             "all_quote":10800,"half_quote":7003,"dearest":2}}
+```
+
+- **Sell them all:** list one reference per offered card, repeats included.
+  No count on the button is needed. Here the set has 5 cards worth 10000
+  at reference, not all 9 cards in stock.
+- **Sell half:** copy N only from an explicit **Dearest N** by reference.
+  Here the two largest references sum to 6800. The button says 7003;
+  applying “3% over” gives 7004. Recheck the visible terms, then **retain
+  both exact quotes**. Neither percentage is a price or rounding rule.
+- **Keep them:** include `keep` in `feasible`, never as a priced offer.
+  Omit disabled quotes and omit `dearest` when half is disabled.
+
+If the ranking basis, membership, quantity or net payout is unclear, use
+independently verified exact `offers` or omit both forms for review. Never
+guess the subset or drop an enabled alternative. Check returned `set_offers`
+before marking. The usual rule favors `all` here (800 vs 203 cents above
+reference). Confirm only the **exact** stock decrease and cash increase
+with matching evidence. A one-cent settlement mismatch still means stop,
+never replay. In `synthetic_only.set_menu`, `delta_cash` is 10800 proceeds
+but `delta_profit` is just 320 of immediate displayed change. Neither
+is closing profit. No trial or policy change.
+
+### Deferred auctions
+
+Confirm a consignment with the actual immediate
 totals and `"choice":"auction","delayed":true` if still awaiting settlement.
 Save the returned `receipt_token` privately. For a verified, uniquely
 matched settlement, send e.g. `{"day":300,"net":7200}` on stdin to
