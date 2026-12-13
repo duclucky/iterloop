@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v5, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v6, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -238,6 +238,68 @@ interruption; do not guess a match. An outstanding receipt at close
 makes the run partial. Only counts (`delayed`, `received`) and total
 `net` are added to the auction summary. Receipts never change the original
 immediate delta or the ledger. Never add proceeds to the score yourself.
+
+## Optional risk trial and verified executions
+
+For an authorized **new** run explicitly testing the hypothesis, use
+`python3 -m iterloop start --authorized-ranked --risk-trial` once before
+observing offers. Standard start is unchanged. Check `board.risk_trial`
+or `status.risk_trial` for `reserve-v1`. Never switch an active run.
+Both trial arms apply these **unproven** rules:
+
+- Protect a positive single-card sale premium by accepting rather than
+  risking a walk, including bids from collectors. Use displayed net prices.
+- Keep at least a quarter of current cash (round up) after a lot or
+  wholesale purchase. Rank affordable alternatives by total positive edge
+  after this filter. A smaller bundle may win; otherwise decline. The
+  reserve is a test parameter, not a game rule or a guarantee.
+- On authentication menus, supply `auth` per the English protocol. Even
+  with ample cash, price and probability do not establish a safe purchase.
+  The adviser shows remaining cash and the break-even fake loss. For
+  probability p in basis points, a positive unchecked reference edge needs
+  `(10000-p) × fake_loss < p × (reference-quote)`. For a committed checked
+  purchase use the all-in success cost and total failure loss instead.
+  Never derive either from the fee or the displayed real-card price.
+  Compare only explicit terms, keeping the same reserve even on failure.
+  Missing relevant costs, an uncertain or optional purchase after checking,
+  or a positive tie means review. Cash outlay cannot prove authenticity.
+
+**Randomized question:** on an affordable single buy with positive edge
+at most 8% of reference and both buttons enabled, is immediate execution
+better after a counter? Each enrolled run draws direct acceptance
+(`direct-v1`) or bargaining (`counter-v1`) with equal probability and
+holds that choice. No other discovery experiment runs at the same time.
+Always use ordinary finish. Even `--all-decisions` cannot grant these
+modified strategies parent credit: the shared v4 record is partial.
+
+**Two inputs, two tokens.** A verified improved or retained quote with no
+stock or cash movement is not a sale or purchase. Only if the same card
+is visibly offered with Haggle gone, use the returned `counter_token`
+(also in `status.awaiting_counter`) in a fresh `advise` observation.
+Use the displayed price, same day, side, reference and post-counter totals,
+with just Accept and Pass enabled. Mark and confirm the new token separately.
+A walk needs explicit matched history, disappearance and unchanged cash
+and stock. Never replay or infer links from adjacency. See
+`synthetic_only.risk_trial.counter` in `instructions`.
+
+**Between runs:** `python3 -m iterloop study` reads only the local journal.
+`observed` describes thin offers across closed v4 runs, including partial
+ones, by side, visible category and actual action. It does not recover
+missing historical links. The prospective `arms` use at most the **first**
+qualifying buy per trial run to avoid treating repeated choices as independent.
+No offer means no exposure. The first 30 slots per arm are fixed in journal
+order; exclusions, unmarked actions, conflicting assignments and missing
+settlements block the contrast rather than being replaced by later wins.
+
+Execution edge is reference minus settled cost (reverse for sales).
+A confirmed walk or linked pass scores zero execution, not zero final profit.
+Only a settled improvement earns `price_gain`; `walked_edge` measures the
+missed quoted edge, not a loss. Counts and amounts are summed, not averages.
+Once both samples are complete the reported difference is mean cents per
+opportunity, haggle minus accept. This descriptive comparison cannot validate
+the other changes or a whole strategy: missing observations, operator behavior,
+and changing prices or inventory can bias it. It never selects a winner.
+The goal remains $10,000 final profit in one completed ranked run.
 
 ## What learns
 

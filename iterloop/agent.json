@@ -1,5 +1,5 @@
 {
-  "protocol": "iterloop-agent-v5",
+  "protocol": "iterloop-agent-v6",
   "language": "en",
   "board_schema": "ranked-normal-v4",
   "role": "You are a shop operator and evidence recorder. Read the ordinary visible interface, consult the pinned adviser, verify every outcome and learn only between runs. The CLI cannot see the screen, grant permission or play for you.",
@@ -88,7 +88,12 @@
           "start",
           "--authorized-ranked"
         ],
-        "purpose": "Pin the policy and board snapshot once for this verified run. Does not open a game."
+        "optional_argv": ["--risk-trial"],
+        "purpose": "Pin the policy and board snapshot once for this verified run. Does not open a game. Append --risk-trial only if enrolled before the opening per risk_trial."
+      },
+      "study": {
+        "argv": ["study"],
+        "purpose": "Between runs only. Read aggregate execution evidence from this private journal. No strategy selection, board changes or permission to play."
       },
       "advise": {
         "argv": [
@@ -203,7 +208,7 @@
       },
       "start": {
         "command": "start",
-        "do": "Keep run, policy, board.revision and board.assignment. Never redraw. If joining an explicitly authorized run late, mark coverage incomplete and never reconstruct the opening.",
+        "do": "Default: standard start. If explicitly testing reserve-v1 on a fresh run, append --risk-trial. Keep run, policy, board.revision, board.assignment and board.risk_trial if present. Never redraw or switch clients. If joining an explicitly authorized run late, use standard mode, mark coverage incomplete and never reconstruct the opening.",
         "next": [
           {
             "when": "success",
@@ -249,7 +254,7 @@
       },
       "advise": {
         "command": "advise",
-        "do": "Use the observation contract. Save pending. Read action, reason and context. For review, use the event checks. Never substitute a proposal from board.candidates.",
+        "do": "Use the observation contract. When status.awaiting_counter is set, follow inputs.observation.trade.counter_token. Save the new pending token. Read action, reason and context. For review use event checks. Never substitute a proposal from board.candidates.",
         "next": [
           {
             "when": "Fresh advise succeeded in this uninterrupted sequence, no input attempted, feasible choice clear and same offer, terms and controls present",
@@ -324,7 +329,7 @@
       },
       "confirm": {
         "command": "confirm",
-        "do": "Use the actual action and outcome, even on a deviation. Record only immediate displayed totals. If a counter leads to another decision, treat it as a new observation.",
+        "do": "Use the actual action and outcome, even on a deviation. Record only immediate displayed totals. After improved or retained, keep counter_token if returned for the separate same-card observation. A recovered unmarked or legacy counter has no link: record a clearly distinct next decision independently, never reconstruct an attempt. Never count a quote as settlement.",
         "next": [
           {
             "when": "success",
@@ -336,11 +341,11 @@
         "do": "Verify the final normal ranked ledger for this RUN, reconcile totals and confirm no step is pending. Check status.awaiting_receipts and status.unverified_steps. Any unresolved receipt or gap makes the run partial. Never invent a settlement. Record losses as well as wins.",
         "next": [
           {
-            "when": "Ledger verified, no gaps or outstanding receipts and all decisions logged continuously from witnessed opening",
+            "when": "Ledger verified, not a risk trial, no gaps or outstanding receipts and all decisions logged continuously from witnessed opening",
             "to": "finish_complete"
           },
           {
-            "when": "Ledger verified but coverage incomplete or uncertain, unverified_steps nonempty or receipts outstanding",
+            "when": "Ledger verified but risk_trial is set, coverage incomplete or uncertain, unverified_steps nonempty or receipts outstanding",
             "to": "finish"
           },
           {
@@ -398,11 +403,17 @@
         "command": "board",
         "do": "Check evidence separately from ledger hits. Inspect diagnostics only between runs per learning.diagnostics. Read champion, reason and candidates. Preserve all records. Do not change an active policy or publish a gameplay report.",
         "next": [
+          {"when": "Success and inspecting local trade executions between runs", "to": "study"},
           {
             "when": "success",
             "to": "stop"
           }
         ]
+      },
+      "study": {
+        "command": "study",
+        "do": "Use risk_trial.evaluation. No result is permission to play or promote. Keep the local journal private.",
+        "next": [{"when": "otherwise", "to": "stop"}]
       },
       "stop": {
         "terminal": true,
@@ -421,7 +432,8 @@
         "kind"
       ],
       "trade": {
-        "single_card_optional": ["customer_type"],
+        "single_card_optional": ["customer_type", "counter_token"],
+        "counter_token": "Only on advise for the immediate same-card decision after a marked improved or retained counter, mandatory then for reserve-v1. Use confirm.counter_token or status.awaiting_counter. This attests the visible same card, not inferred from balances. Require unchanged day, side, reference, stock, cash and displayed post-counter profit, enabled accept and pass only, Haggle gone. Read the actual new net quote (strictly better for improved, identical for retained). Never identify a card or customer in the journal. If uncertain stop; never insert a link retroactively. Mark and confirm the separate Accept or Pass using its own NEW pending token.",
         "customer_types": ["student", "collector", "old_collector", "dealer", "unknown"],
         "customer_type": "For buy and sell only. Map an explicitly visible category such as old collector to old_collector. Use unknown or omit for any other label. Never infer from a name, appearance or behavior. negotiations shows prior counters for this side and category, not a new policy.",
         "additional_required": [
@@ -438,16 +450,25 @@
         "quote": "Positive net cash paid or received including displayed fees. Use bundle totals, not per-item prices.",
         "reference": "Positive current visible reference for the exact same goods and quantity. Not guaranteed resale.",
         "actions": "List only unique enabled actions. Include pass. Accept requires a direct trade. Haggle only for buy or sell. Stop on unsupported controls or unclear totals.",
-        "decision": "From the shop's perspective edge = reference minus quote for purchases, quote minus reference for sales. No positive edge, unaffordable purchase or disabled direct trade: pass. Otherwise accept unless the pinned adviser recommends haggle on an enabled single-card edge up to 8% of reference. A visitor can walk. Never count an alternative outcome."
+        "decision": "From the shop's perspective edge = reference minus quote for purchases, quote minus reference for sales. No positive edge, unaffordable purchase or disabled direct trade: pass. Otherwise accept unless the pinned adviser recommends haggle on an enabled single-card edge up to 8% of reference or reserve-v1 blocks the lot. A visitor can walk. Never count an alternative outcome."
       },
       "event": {
         "optional": [
           "feasible",
-          "offers"
+          "offers",
+          "auth"
         ],
+        "auth": {
+          "scope": "Optional only on reserve-v1 authentication events. Omit the object when any required term is unclear. Use only visible terms for this card. No inferred ratios or hidden assumptions.",
+          "required": ["reference", "quote", "genuine_bps", "fee", "real_price"],
+          "visible": "Reference, unchecked price actually paid (quote), explicit genuine probability in basis points (0 to 10000; 80% = 8000), check fee, displayed price of a real one. Require matching probabilities on both paths. Preserve all prices separately.",
+          "optional": ["fake_loss", "failure_cost", "success_cost", "commits"],
+          "only_if_explicit": "Omit unknowns. fake_loss = entire net loss on a fake unchecked purchase. failure_cost = total loss on a failed check. success_cost = total cost of the checked purchase including any fee, counted once. commits = boolean whether passing commits to purchase. Never assume a fake is worthless, a check fails for just the fee or the fee adds to real_price.",
+          "review": "List all feasible alternatives consistently including pass (No deal). Exclude any path whose known cost or loss already exceeds the spend limit. Only count purchase prices against the check budget if passing explicitly commits to purchase. For remaining paths, missing relevant losses, uncertain commitment, optional purchase after passing, unclear terms or a positive tie: manual review. Without full understanding do not take the risk. A cash decrease proves neither authenticity nor a successful check."
+        },
         "offers": "Only for wholesale and full_set. Supply feasible including the no-trade code and all executable choices. Key offers by each feasible trade code, excluding no-trade. Each value requires positive integer quote (net total), reference (total for exactly those cards), quantity (explicit card count). Omit offers when any total or quantity is unclear; never fabricate from percentages. Compare the largest positive affordable edge, otherwise decline or keep. A positive tie or missing offers needs manual review. Confirm actual cash and stock changes against the selected totals.",
         "feasible": "Not allowed for opening or other. Otherwise list unique enabled and affordable choice codes after checking fees, time and inventory. Apply identical criteria in both arms. Omit if uncertain.",
-        "decision": "review is not a button. Check the event below. For a bundle with only decline or keep feasible, use an empty offers object to get that no-trade suggestion. Otherwise a suggested_choice requires at least two feasible options including that choice. Without one, compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
+        "decision": "review is not a button. Check the event below. For a bundle with only decline or keep feasible, use an empty offers object to get that no-trade suggestion. Discovery trials require at least two feasible options. In reserve-v1 use risk_trial rules for wholesale and authentication. Without a suggestion compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
         "kinds": {
           "opening": {
             "codes": [
@@ -529,7 +550,7 @@
               "buy_unchecked",
               "pass"
             ],
-            "check": "Allow for the fee on failure and the purchase cost on success. Refusing both verification and purchase = pass, not buy_unchecked."
+            "check": "Review unknown costs and purchase commitment. Never infer failure cost or a purchase from the fee. Refusing both verification and purchase = pass, not buy_unchecked."
           },
           "other": {
             "codes": [
@@ -608,7 +629,7 @@
           "verified"
         ]
       },
-      "checks": "Require positive visible evidence for the exact step and read actual immediate profit, cash and stock. For accept, reconcile cash against the net quote and stock against direction and quantity: buy one means cash falls by quote and stock rises by one. Never compute missing displayed totals. Pass or walked needs the specific visible result AND unchanged cash and stock. Haggle: improved means a better offer, retained requires explicit evidence the old terms were retained, walked means the visitor left. Events require review, verified and the actual bounded choice. An unchanged screen alone verifies none of these."
+      "checks": "Require positive visible evidence for the exact step and read actual immediate profit, cash and stock. Accept settles at the exact net quote and moves one card on a single. Never compute missing displayed totals. Pass needs specific evidence and unchanged balances. Haggle: improved or retained needs an explicit better or unchanged quote, no cash or stock movement, and a separate same-card Accept or Pass decision. Walk needs matched explicit history, the offer gone and unchanged cash and stock. Events require review, verified and the actual bounded choice. An unchanged screen alone verifies none of these."
     },
     "receipt": {
       "required": ["day", "net"],
@@ -624,6 +645,20 @@
       "check": "abs(sold + held + other - profit) <= 1 cent. Use verified sold profit, held revaluation and other adjustments. Do not subtract fees twice or invent a balancing entry."
     }
   },
+  "risk_trial": {
+    "id": "reserve-v1",
+    "enroll": "Opt in only for an authorized new trial before observing offers. Use start --authorized-ranked --risk-trial once. Check board.risk_trial or status.risk_trial. No discovery assignment. Both arms are experimental, not proven defaults. Never switch, redraw or exclude a loss. Use ordinary finish, not finish_complete. Both arms always stay partial for the parent policies.",
+    "sales": "Accept executable positive single-card bids, including collector premiums, rather than risk a walk. Never infer customer type. Pass on nonpositive edges or a disabled direct action.",
+    "liquidity": "Keep at least ceil(current cash / 4) cents after any lot, wholesale or modeled authentication outlay. This is a trial limit, not a game rule. For wholesale compare executable total edges after this filter, including a smaller alternative; decline if none positive, review unknowns or positive ties.",
+    "authentication": "analysis reports conditional numbers, not facts about the card. For p = genuine_bps, unchecked expected reference edge is positive only if (10000-p)*fake_loss < p*(reference-quote). max_fake_loss_for_positive_edge, when present, is a threshold, not the actual loss. For a committed check substitute success_cost and failure_cost. edge_x10000 uses integer weighted differences, not profit. Exclude costs or losses beyond the budget, prefer a unique positive best over pass at zero. Require explicit terms per inputs.observation.event.auth.",
+    "buys": "At start, independent 50/50 draw per run: direct-v1 accepts and counter-v1 haggles on affordable single buys with both choices enabled and positive edge at most 8% of reference. Hold all other rules fixed. Record every decision from opening including walks, losses, gaps and deviations.",
+    "evaluation": {
+      "unit": "Only the first qualifying buy per enrolled run enters the prospective comparison. First 30 slots per arm in local journal order. No offer means no exposure. An excluded run conservatively consumes a slot. Missing, contrary or unmarked execution consumes a slot; never substitute later successes.",
+      "outcome": "execution_edge is summed reference minus settled cost for buys (net proceeds minus reference for sells). Count a marked linked counter and its verified follow-up once, using the original reference and actual one-card settlement. Explicit walks and verified linked passes score zero execution, not zero final profit. Unlinked or unresolved counters are unscored, not zeros. price_gain is realized improvement versus original quote; walked_edge is a missed quote premium, not a realized loss. displayed_profit_change sums both steps separately from execution edge.",
+      "read": "collect: insufficient evidence. incomplete: missing observations block the comparison. descriptive_only: haggle_minus_accept_mean_edge_cents compares mean execution edge at the fixed sample. No automatic winner or inference of final returns. Only the thin-buy contrast is randomized; sales, reserves and authentication are shared hypotheses.",
+      "observed": "All local closed v4 thin offers, including partial records, by side, visible customer type and actual action. Descriptive only: repeated decisions, operator selection, incomplete data and changing inventory can bias comparisons. Never pool as independent tests, count gaps or grant policy credit."
+    }
+  },
   "learning": {
     "diagnostics": {
       "source": "board.diagnostics pools only confirmed steps in distinct closed partial v4 summaries across policies and arms. Not in the start snapshot. No pending actions, gaps, excluded journals, final scores or experiment credit.",
@@ -637,6 +672,23 @@
   },
   "synthetic_only": {
     "warning": "Never enter these examples in a real journal.",
+    "risk_trial": {
+      "counter": {
+        "before": {"kind":"buy","day":25,"cash":40000,"stock":3,"profit":90,"quote":4600,"reference":5000,"actions":["accept","haggle","pass"]},
+        "intent": {"action":"haggle"},
+        "result": {"action":"haggle","outcome":"improved","cash":40000,"stock":3,"profit":90},
+        "follow": {"kind":"buy","day":25,"cash":40000,"stock":3,"profit":90,"quote":4400,"reference":5000,"actions":["accept","pass"],"counter_token":"REPLACE_WITH_CONFIRM_COUNTER_TOKEN"},
+        "follow_intent": {"action":"accept"},
+        "settlement": {"action":"accept","outcome":"settled","cash":35600,"stock":4,"profit":530},
+        "expect_one_execution": {"price_gain":200,"execution_edge":600,"displayed_profit_change":440}
+      },
+      "authentication": {"kind":"authentication","day":60,"cash":80000,"stock":5,"profit":230,"feasible":["verify","buy_unchecked","pass"],"auth":{"reference":9000,"quote":6000,"genuine_bps":8000,"fee":300,"real_price":7000}},
+      "expect_review": "Failure terms unknown. The maximum fake loss for positive unchecked edge is 11999 cents, not evidence of a real loss or an action.",
+      "wholesale": {"kind":"wholesale","day":90,"cash":12000,"stock":2,"profit":120,"feasible":["lot","best_two","decline"],"offers":{"lot":{"quote":11000,"reference":14500,"quantity":5},"best_two":{"quote":4800,"reference":5200,"quantity":2}}},
+      "expect_choice": "best_two",
+      "premium_sale": {"kind":"sell","day":130,"cash":20000,"stock":3,"profit":90,"quote":10400,"reference":10000,"customer_type":"collector","actions":["accept","haggle","pass"]},
+      "expect_action": "accept"
+    },
     "advanced_wholesale_decline": {
       "before": {"day": 26, "cash": 7300, "stock": 4, "profit": 125, "kind": "wholesale", "feasible": ["decline"], "offers": {}},
       "intent": {"action": "review", "choice": "decline"},

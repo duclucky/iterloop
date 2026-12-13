@@ -72,6 +72,16 @@ unresolved receipt makes the record partial. See [examples](README.md#reading-th
 
 ## Learning between runs
 
+For explicitly authorized **new** experiments only, see the
+[optional risk trial](README.md#optional-risk-trial-and-verified-executions).
+Append `--risk-trial` at start, never mid-run. Check `risk_trial` in
+`status`; do not combine with discovery or claim full policy coverage.
+Protect positive bids, preserve bulk liquidity and review unknown
+authentication terms. A better quote is not a settlement. Link the
+immediate same-card decision with `counter_token` and use a fresh token
+for its own attempt and confirmation. Between runs, `study` measures
+execution only; no result is a proven default.
+
 Separate evidence about a strategy from defects in the adviser. If the UI
 cannot be represented, stop rather than inventing a trade. Reproduce the
 mismatch with anonymous synthetic inputs, add a regression test and verify
