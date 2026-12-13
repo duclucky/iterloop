@@ -161,9 +161,10 @@ def validate(row):
                 "trade counts do not match coverage")
 
 
-def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA, assignment=None):
+def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA, assignment=None,
+              parent_policy=True):
     contexts = {}
-    followed = True
+    followed = parent_policy
     trial = dict(assignment, exposures=0, matches=0) if assignment else None
     coverage = dict(attested=attested, opening=False, early_trades=0, late_trades=0)
     for index, entry in enumerate(entries):

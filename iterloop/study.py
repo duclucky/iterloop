@@ -1,6 +1,6 @@
 """Local execution measurements. No board writes or policy selection."""
 
-from . import board
+from . import board, journal
 from .policy import BASE, RISK, RISK_TRIALS, TRIAL, require
 
 SAMPLE = 30
@@ -60,13 +60,47 @@ def record(stats, entry, follow):
         stats["displayed_profit_change"] += follow["effect"]["delta_profit"]
 
 
-def opportunities(db, run_id):
+def decisions(db, run_id):
     rows = db.execute("SELECT seq, entry FROM steps WHERE run=? ORDER BY seq", (run_id,))
     entries = {row["seq"]: board.parse(row["entry"]) for row in rows}
     for seq, entry in entries.items():
-        if "gap" not in entry and thin_offer(entry["before"]):
+        if "gap" not in entry:
             follow = entries.get(seq + 1, {})
-            yield entry, follow if follow.get("counter_step") == seq else None
+            yield seq, entry, follow if follow.get("counter_step") == seq else None
+
+
+def exit_record(seq, entry, follow):
+    before, after = entry["before"], entry["after"]
+    steps = [entry, follow] if follow else [entry]
+    final = steps[-1]["after"]
+    complete = (final["outcome"] in ("settled", "passed", "walked") and
+                all(e.get("attempt") == {"action": e["after"]["action"]} for e in steps))
+    sale = complete and final["outcome"] == "settled"
+    terms = before.get("exit", {})
+    return dict(step=seq, action=after["action"], recommended=entry["advice"]["action"],
+                followed=all(e["effect"]["followed"] for e in steps) if complete else None,
+                follow_quote=follow["before"]["quote"] if follow else None,
+                outcome=final["outcome"] if complete else "incomplete",
+                displayed_profit_change=sum(e["effect"]["delta_profit"] for e in steps) if complete else None,
+                proceeds=steps[-1]["effect"]["delta_cash"] if sale else None,
+                counter_result=after["outcome"] if after["action"] == "haggle" else None,
+                quote=before["quote"], reference=before["reference"],
+                hold_value=terms.get("hold_value"), lot_card=terms.get("lot_card"),
+                lot_price=entry["advice"]["exit_analysis"].get("lot_price"))
+
+
+def exit_study(runs):
+    counters = [item for run in runs for item in run["offers"] if item["action"] == "haggle"]
+    complete = [item for item in counters if item["outcome"] != "incomplete"]
+    return dict(
+        status=("incomplete" if len(complete) < len(counters) else
+                "descriptive_only" if complete else "no_complete_counters"),
+        counters=len(counters), complete=len(complete),
+        displayed_profit_change=sum(item["displayed_profit_change"] for item in complete) if complete else None,
+        settlements=sum(item["outcome"] == "settled" for item in complete),
+        proceeds=sum(item["proceeds"] or 0 for item in complete) if complete else None,
+        runs=runs,
+    )
 
 
 def evaluate(db, trial=RISK):
@@ -76,6 +110,7 @@ def evaluate(db, trial=RISK):
     arms = {p: dict(counts(), assigned=0, no_offer=0, excluded=0, outside_sample=0)
             for p in (BASE, TRIAL)}
     observed = {"buy": {}, "sell": {}}
+    exits = []
     for run in db.execute("SELECT * FROM runs ORDER BY rowid"):
         snap = board.parse(run["snapshot"])
         if snap.get("schema") != board.SCHEMA:
@@ -90,10 +125,24 @@ def evaluate(db, trial=RISK):
         if run["state"] != "closed":
             continue
         first = True
-        for entry, follow in opportunities(db, run["id"]):
+        measure_exits = pilot and trial == RISK
+        if measure_exits:
+            summary = board.parse(run["summary"])
+            exits.append(dict(offers=[], purchases=[], closing_ledger=summary["closing_ledger"],
+                              unsold_lot_cards=summary["unsold_lot_cards"],
+                              itemized_closing_value=None, ledger_cost_basis=None))
+        for seq, entry, follow in decisions(db, run["id"]):
             before = entry["before"]
             kind = before["kind"]
             after = entry["after"]
+            if measure_exits and journal.lot_purchase(entry):
+                exits[-1]["purchases"].append(dict(
+                    step=seq, quantity=after["stock"] - before["stock"],
+                    debit=-entry["effect"]["delta_cash"], lot_prices=entry.get("lot_prices")))
+            if measure_exits and kind == "sell" and "counter_step" not in entry:
+                exits[-1]["offers"].append(exit_record(seq, entry, follow))
+            if not thin_offer(before):
+                continue
             if pilot and first and kind == "buy":
                 first = False
                 if in_sample:
@@ -120,5 +169,6 @@ def evaluate(db, trial=RISK):
         status = "descriptive_only"
         difference = (arms[TRIAL]["execution_edge"] - arms[BASE]["execution_edge"]) / SAMPLE
     return dict(trial=trial, status=status, sample_per_arm=SAMPLE, arms=arms,
+                exits=exit_study(exits) if trial == RISK else None,
                 haggle_minus_accept_mean_edge_cents=difference, observed=observed,
                 policy_credit=False, warning="Execution proxies only, not final profit or promotion.")

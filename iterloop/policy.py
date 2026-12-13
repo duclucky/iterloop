@@ -3,8 +3,9 @@
 BASE = "direct-v1"
 TRIAL = "counter-v1"
 RISK_V1 = "reserve-v1"
-RISK = "reserve-v2"
-RISK_TRIALS = (RISK_V1, RISK)
+RISK_V2 = "reserve-v2"
+RISK = "reserve-v3"
+RISK_TRIALS = (RISK_V1, RISK_V2, RISK)
 POLICIES = (BASE, TRIAL)
 TARGET = 1_000_000
 LIMIT = 1_000_000_000
@@ -206,7 +207,7 @@ def wholesale_bounds(state):
     return analysis, None
 
 
-def observe(state, *, risk=False, bounded=False):
+def observe(state, *, version=None):
     """Validate one observation and return any unambiguous bundle choice."""
     require(type(state) is dict, "expected an observation")
     keys = ("day", "cash", "stock", "profit", "kind")
@@ -219,8 +220,20 @@ def observe(state, *, risk=False, bounded=False):
         keys += ("feasible",)
     if state.get("kind") in BUNDLES and "offers" in state:
         keys += ("offers",)
-        if bounded and state["kind"] == "wholesale" and "pool_references" in state:
+        if version in (RISK_V2, RISK) and state["kind"] == "wholesale" and "pool_references" in state:
             keys += ("pool_references",)
+    risk = version in RISK_TRIALS
+    if version == RISK and state.get("kind") == "sell" and "exit" in state:
+        keys += ("exit",)
+        terms = state["exit"]
+        require(type(terms) is dict and terms.keys() <= {"hold_value", "free_counter", "lot_card"},
+                "use only directly evidenced exit terms")
+        if "hold_value" in terms:
+            integer(terms["hold_value"])
+        if "lot_card" in terms:
+            lot_key(terms["lot_card"])
+        if "free_counter" in terms:
+            require(type(terms["free_counter"]) is bool, "expected explicit counter terms")
     if risk and state.get("kind") == "authentication" and "auth" in state:
         keys += ("auth",)
     if state.get("kind") in ("buy", "sell") and "customer_type" in state:
@@ -248,9 +261,36 @@ def observe(state, *, risk=False, bounded=False):
         require("haggle" not in actions, "unsupported bundle negotiation")
 
 
+def lot_key(card):
+    require(type(card) is list and len(card) == 2, "expected [purchase step, position]")
+    for number in card:
+        integer(number, 1)
+    return tuple(card)
+
+
+def exit_choice(state):
+    terms = state.get("exit", {})
+    price = state["quote"]
+    hold = terms.get("hold_value")
+    hurdle = state["reference"] if hold is None else hold
+    analysis = dict(hurdle=hurdle, hurdle_source="reference" if hold is None else "hold_value",
+                    bid_minus_hold=None if hold is None else price - hold)
+    if "accept" not in state["actions"]:
+        return "pass", "direct trade unavailable", analysis
+    if price > hurdle:
+        return "accept", "net bid beats the exit hurdle; protect the bid", analysis
+    if (terms.get("free_counter") and "haggle" in state["actions"]
+            and (hurdle - price) * 100 <= hurdle * 8):
+        return "haggle", "try one free nonbinding counter instead of passing", analysis
+    if hold is None:
+        analysis["review_required"] = True
+        return "pass", "review before passing; no supported hold value or qualifying counter", analysis
+    return "pass", "bid does not beat the supported hold value", analysis
+
+
 def recommend(state, policy, snapshot):
     risk = snapshot.get("risk_trial") in RISK_TRIALS
-    bundle = observe(state, risk=risk, bounded=snapshot.get("risk_trial") == RISK)
+    bundle = observe(state, version=snapshot.get("risk_trial"))
     require(policy in POLICIES, "unknown policy")
     trial = snapshot.get("assignment")
     require(not (risk and trial), "cannot mix risk and discovery trials")
@@ -291,7 +331,10 @@ def recommend(state, policy, snapshot):
     edge = mark - price if buying else price - mark
     affordable = not buying or state["cash"] >= price
     enabled = state["actions"]
-    if not affordable:
+    exit_analysis = None
+    if snapshot.get("risk_trial") == RISK and kind == "sell":
+        action, reason, exit_analysis = exit_choice(state)
+    elif not affordable:
         action, reason = "pass", "insufficient cash"
     elif risk and kind == "lot" and state["cash"] - price < reserve(state["cash"]):
         action, reason = "pass", "lot breaks the cash reserve"
@@ -304,9 +347,8 @@ def recommend(state, policy, snapshot):
 
     # The two arms differ only on thin, already-favorable single-card quotes.
     trigger = action == "accept" and "haggle" in enabled and edge * 100 <= mark * 8
-    if trigger and risk and kind == "sell":
+    if risk and kind == "sell":
         trigger = False
-        reason = "protect an executable premium bid rather than risk a walk"
     other = action
     if trigger:
         if (change or ("haggle" if policy == TRIAL else "accept")) == "haggle":
@@ -319,6 +361,8 @@ def recommend(state, policy, snapshot):
         "shadow": other, "trigger": trigger, "edge_cents": edge,
         "context": snapshot["by_kind"][kind],
     }
+    if exit_analysis is not None:
+        advice["exit_analysis"] = exit_analysis
     if kind in ("buy", "sell"):
         customer = state.get("customer_type", "unknown")
         advice["negotiations"] = {

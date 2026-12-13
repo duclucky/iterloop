@@ -8,13 +8,14 @@ from unittest.mock import patch
 
 from iterloop import board, journal, study
 from iterloop.__main__ import execute, parser
-from iterloop.policy import BASE, RISK, RISK_V1, TRIAL, recommend
+from iterloop.policy import BASE, RISK, RISK_V1, RISK_V2, TRIAL, recommend
 
 
 PROTOCOL = board.parse((Path(__file__).resolve().parents[1] / "iterloop/agent.json").read_bytes())
 EXAMPLES = PROTOCOL["synthetic_only"]["risk_trial"]
 COUNTER = EXAMPLES["counter"]
 PAIR = EXAMPLES["unidentified_pair"]
+EXIT = EXAMPLES["exit"]
 LEDGER = dict(profit=1000, sold=750, held=250, other=0)
 
 
@@ -34,6 +35,35 @@ class RiskTests(unittest.TestCase):
         self.assertEqual(self.advice(dict(sale, quote=10000))["action"], "pass")
         self.assertEqual(self.advice(dict(sale, actions=["pass"]))["action"], "pass")
         self.assertEqual(self.advice(COUNTER["before"])["action"], "haggle")
+
+    def test_exit_hurdle_and_free_counter_boundary(self):
+        before = EXIT["before"]
+        self.assertEqual(self.advice(before)["action"], "haggle")
+        for quote, action in ((2759, "pass"), (2760, "haggle"), (3000, "haggle"), (3001, "accept")):
+            self.assertEqual(self.advice(dict(before, quote=quote))["action"], action)
+        for terms in ({}, {"free_counter": False}, {"lot_card": [1, 2]}):
+            advice = self.advice(dict(before, exit=terms))
+            self.assertEqual(advice["action"], "pass")
+            self.assertTrue(advice["exit_analysis"]["review_required"])
+            self.assertIsNone(advice["exit_analysis"]["bid_minus_hold"])
+        for hold, expected in ((0, "accept"), (2700, "accept"), (2800, "pass"), (3100, "pass")):
+            advice = self.advice(dict(before, exit={"hold_value": hold}))
+            self.assertEqual(advice["action"], expected)
+        premium = dict(EXAMPLES["premium_sale"], exit={"hold_value": 11000})
+        self.assertEqual(self.advice(premium)["action"], "pass")
+        self.assertEqual(self.advice(dict(before, actions=["pass"]))["action"], "pass")
+        for terms in ({"cost": 12}, {"hold_value": True}, {"hold_value": -1}, {"free_counter": 1},
+                      {"lot_card": [1, 0]}, {"lot_card": "name"}, None):
+            with self.assertRaises(ValueError):
+                self.advice(dict(before, exit=terms))
+        for version in (None, RISK_V1, RISK_V2):
+            snap = dict(board.aggregate([]), risk_trial=version)
+            with self.assertRaises(ValueError):
+                recommend(before, BASE, snap)
+            self.assertEqual(recommend({k: v for k, v in before.items() if k != "exit"},
+                                       BASE, snap)["action"], "pass")
+        old = dict(board.aggregate([]), risk_trial=RISK_V2)
+        self.assertEqual(recommend(PAIR["before"], BASE, old)["suggested_choice"], "lot")
 
     def test_reserve_rounds_up_and_reranks(self):
         menu = EXAMPLES["wholesale"]
@@ -167,6 +197,97 @@ class StudyTests(unittest.TestCase):
     def direct(self, db):
         self.act(db, COUNTER["before"], {"action": "accept"},
                  dict(COUNTER["settlement"], cash=35400))
+
+    def test_exit_chain_separates_displayed_profit_proceeds_and_ledger(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, BASE)
+            pending = journal.advise(db, EXIT["purchase"])["pending"]
+            journal.attempt(db, pending, {"action": "accept"})
+            for prices in ([6000], [1, 2, 3], [True, 1, 5998], [-1, 1, 6000], None):
+                with self.assertRaises(ValueError):
+                    journal.confirm(db, pending, dict(EXIT["purchased"], lot_prices=prices))
+            journal.confirm(db, pending, EXIT["purchased"])
+            for card in ([2, 1], [1, 4]):
+                with self.assertRaises(ValueError):
+                    journal.advise(db, dict(EXIT["before"], exit={"lot_card": card}))
+            step = journal.advise(db, EXIT["before"])
+            self.assertEqual(step["exit_analysis"]["lot_price"], 2400)
+            journal.attempt(db, step["pending"], {"action": "haggle"})
+            token = journal.confirm(db, step["pending"], EXIT["counter"])["counter_token"]
+            follow = dict(EXIT["follow"], counter_token=token)
+            for changed in ({}, {"lot_card": [1, 1]}, {"lot_card": [1, 2], "hold_value": 3000}):
+                with self.assertRaises(ValueError):
+                    journal.advise(db, dict(follow, exit=changed))
+            step = journal.advise(db, follow)
+            self.assertEqual(step["action"], "accept")
+            journal.attempt(db, step["pending"], {"action": "accept"})
+            for bad in ({"stock": 2}, {"cash": 21099}, {"lot_prices": []}):
+                with self.assertRaises(ValueError):
+                    journal.confirm(db, step["pending"], {**EXIT["settled"], **bad})
+            journal.confirm(db, step["pending"], EXIT["settled"])
+            with self.assertRaises(ValueError):
+                journal.advise(db, EXIT["before"])
+            for bad in ([[1, 2]], [[2, 1]], [[1, 1], [1, 1]], None):
+                with self.assertRaises(ValueError):
+                    journal.finish(db, self.shared, run, dict(EXIT["ledger"], unsold_lot_cards=bad))
+            closed = journal.finish(db, self.shared, run, EXIT["ledger"], all_decisions=True)
+            self.assertFalse(closed["eligible_for_policy"])
+            study_result = study.evaluate(db)
+            self.assertFalse(study_result["policy_credit"])
+            self.assertIsNone(study.evaluate(db, RISK_V2)["exits"])
+            exits = study_result["exits"]
+            self.assertEqual((exits["displayed_profit_change"], exits["proceeds"]), (60, 3100))
+            self.assertEqual((exits["complete"], exits["settlements"]), (1, 1))
+            measured, = exits["runs"]
+            offer, = measured["offers"]
+            self.assertEqual((offer["quote"], offer["lot_price"]), (2800, 2400))
+            self.assertIsNone(offer["hold_value"])
+            self.assertEqual(measured["closing_ledger"], EXIT["ledger"])
+            for key in ("ledger_cost_basis", "unsold_lot_cards", "itemized_closing_value"):
+                self.assertIsNone(measured[key])
+        public = board.encode(board.read_board(self.shared))
+        for key in ("lot_price", "lot_card", "closing_ledger", "hold_value", "free_counter"):
+            self.assertNotIn(key, public)
+
+    def test_direct_sale_against_supported_hold_value_is_not_a_counter(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, TRIAL)
+            self.act(db, PAIR["before"], PAIR["intent"],
+                     dict(PAIR["result"], lot_prices=[2700, 2200, 3000, 2660]))
+            bid = dict(EXIT["before"], cash=5440, stock=7, profit=900,
+                       exit={"lot_card": [1, 3], "hold_value": 2700})
+            self.act(db, bid, {"action": "accept"}, dict(EXIT["settled"], cash=8240, stock=6))
+            journal.finish(db, self.shared, run, EXIT["ledger"])
+            exits = study.evaluate(db)["exits"]
+            self.assertEqual(exits["counters"], 0)
+            self.assertIsNone(exits["displayed_profit_change"])
+            offer, = exits["runs"][0]["offers"]
+            self.assertTrue(offer["followed"])
+            self.assertEqual((offer["lot_price"], offer["hold_value"]), (3000, 2700))
+            self.assertEqual((offer["displayed_profit_change"], offer["proceeds"]), (-40, 2800))
+
+    def test_counter_walk_pass_and_unsettled_quote(self):
+        with journal.journal(self.home) as db:
+            for arm, outcome in ((BASE, "walked"), (TRIAL, "retained"), (BASE, "improved")):
+                run = self.start(db, arm)
+                purchased = {k: v for k, v in EXIT["purchased"].items() if k != "lot_prices"}
+                self.act(db, EXIT["purchase"], {"action": "accept"}, purchased)
+                result = self.act(db, EXIT["before"], {"action": "haggle"},
+                                  dict(EXIT["counter"], outcome=outcome))
+                if outcome == "retained":
+                    follow = dict(EXIT["follow"], counter_token=result["counter_token"], quote=2800)
+                    self.act(db, follow, {"action": "pass"},
+                             dict(EXIT["counter"], action="pass", outcome="passed", profit=798))
+                journal.finish(db, self.shared, run, dict(LEDGER, unsold_lot_cards=[[1, 2]]))
+            exits = study.evaluate(db)["exits"]
+            self.assertEqual(exits["status"], "incomplete")
+            self.assertEqual((exits["counters"], exits["complete"], exits["settlements"]), (3, 2, 0))
+            self.assertEqual((exits["displayed_profit_change"], exits["proceeds"]), (3, 0))
+            for item in exits["runs"]:
+                self.assertEqual(item["unsold_lot_cards"], [[1, 2]])
+                self.assertIsNone(item["purchases"][0]["lot_prices"])
+                self.assertIsNone(item["offers"][0]["lot_price"])
+            self.assertIsNone(exits["runs"][-1]["offers"][0]["displayed_profit_change"])
 
     def test_wholesale_spread_is_not_displayed_profit_or_proof_of_purchase(self):
         with journal.journal(self.home) as db:

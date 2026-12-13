@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v7, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v8, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -245,11 +245,15 @@ immediate delta or the ledger. Never add proceeds to the score yourself.
 For an authorized **new** run explicitly testing the hypothesis, use
 `python3 -m iterloop start --authorized-ranked --risk-trial` once before
 observing offers. Standard start is unchanged. Check `board.risk_trial`
-or `status.risk_trial` for `reserve-v2`. Never switch an active run.
+or `status.risk_trial` for `reserve-v3`. Never switch an active run.
 Both trial arms apply these **unproven** rules:
 
-- Protect a positive single-card sale premium by accepting rather than
-  risking a walk, including bids from collectors. Use displayed net prices.
+- Accept a single-card net bid strictly above directly evidenced holding
+  value, otherwise use reference as a proxy when holding value is unknown.
+  At or up to 8% below the hurdle, try one enabled counter only if clearly
+  free and nonbinding (`exit.free_counter: true`). A walk is possible.
+  Without a qualifying counter or sufficient bid, pass. Review when
+  `exit_analysis.review_required` and stop on ambiguity.
 - Keep at least a quarter of current cash (round up) after a lot or
   wholesale purchase. Rank affordable alternatives by total positive edge
   after this filter. A smaller bundle may win; otherwise decline. The
@@ -284,9 +288,9 @@ and stock. Never replay or infer links from adjacency. See
 `synthetic_only.risk_trial.counter` in `instructions`.
 
 **Between runs:** `python3 -m iterloop study` reads only the local journal.
-New trials use `reserve-v2`. Finish active runs on their original client.
-Use `python3 -m iterloop study --trial reserve-v1` for the original trial
-arms. Each version has its own fixed sample; do not pool them.
+New trials use `reserve-v3`. Finish active runs on their original client.
+Use `python3 -m iterloop study --trial reserve-v1` or `--trial reserve-v2`
+for earlier arms. Each version has its own fixed sample; do not pool them.
 `observed` describes thin offers across closed v4 runs, including partial
 ones, by side, visible category and actual action. It does not recover
 missing historical links. The prospective `arms` use at most the **first**
@@ -305,9 +309,32 @@ the other changes or a whole strategy: missing observations, operator behavior,
 and changing prices or inventory can bias it. It never selects a winner.
 The goal remains $10,000 final profit in one completed ranked run.
 
+### Measuring exits
+
+Use `synthetic_only.risk_trial.exit` in `instructions` for a worked example.
+Only set `exit.hold_value` for a directly supported net holding value
+comparable to the current bid. Neither inventory references, estimated
+ratios nor a previous offer establish that value. Repeat the same evidence
+after a counter. Never lower the hurdle because a bid beats cost.
+
+On a verified lot purchase, optional `lot_prices` in **confirm** must list
+every directly displayed acquisition price in order and reconcile to the
+debit. Omit rather than allocating by hand. Link a uniquely matched sale
+opportunity with `exit.lot_card: [purchase step, position]` (both one-based).
+Never use names. Links are operator attestations; a missing sale link is
+not proof of retention. Only supply `unsold_lot_cards` at finish with a
+complete, itemized closing match, never from last visible stock.
+
+Read `study.exits` locally. Prioritize verified immediate displayed profit
+changes across the counter and its follow-up, not cash proceeds. Inspect
+walks, passes, deviations and incomplete chains. Only marked, complete
+counters enter the totals. Repeated offers are not independent. The private
+per-run aggregate ledger alone gives final profit; it does not attribute
+profit, cost basis or closing value to individual cards. No strategy credit.
+
 ### Unidentified wholesale pair
 
-In `reserve-v2` only, if **Best two only** names no cards, use every
+In `reserve-v3`, if **Best two only** names no cards, use every
 visible individual reference from the same lot. Confirm the pair consists
 of two of those cards. Include repeats, not identifiers. Supply the exact
 displayed price and count for each enabled purchase, even when the trial
