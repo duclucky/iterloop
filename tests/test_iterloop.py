@@ -550,6 +550,116 @@ class JournalTests(unittest.TestCase):
                                                                cash=50000, stock=2, profit=-12))
             self.assertFalse(effect["followed"])
 
+    def test_advance_returns_fresh_advice_and_retires_only_old_token(self):
+        protocol = self.cli("instructions")
+        case = protocol["synthetic_only"]["advanced_free_event"]
+        self.assertEqual(protocol["inputs"]["advance"]["allowed_marked_choices"],
+                         {"auction": "hold", "booth": "decline"})
+        self.cli("start", "--authorized-ranked")
+        token = self.cli("advise", data=case["before"])["pending"]
+        self.cli("attempt", token, data=case["intent"])
+        self.cli("advance", "stale", data=case["advance"], fail=True)
+        result = self.cli("advance", token, data=case["advance"])
+        self.assertNotEqual(result["pending"], token)
+        self.assertEqual(result["unverified_step"], 1)
+        self.assertEqual(result["step"], 2)
+        self.cli("advance", token, data=case["advance"], fail=True)
+        self.cli("confirm", token, data=HELD, fail=True)
+        self.cli("receipt", token, data=dict(day=54, net=100), fail=True)
+        self.cli("advise", data=case["advance"]["next"], fail=True)
+        status = self.cli("status")
+        self.assertEqual(status["pending"], result["pending"])
+        self.assertEqual(status["last"]["before"], case["advance"]["next"])
+        self.assertNotIn("attempt", status["last"])
+        self.assertEqual(status["unverified_steps"],
+                         [dict(step=1, kind="auction", next_day=51, delivered=3)])
+        self.cli("attempt", result["pending"], data=dict(action="review", choice="decline"))
+
+    def test_unverified_steps_never_count_towards_trial_or_choice_evidence(self):
+        assignment = dict(rule=RULE, arm="candidate")
+        with journal.journal(self.home) as db, patch("iterloop.board.assign", return_value=BASE), \
+                patch("iterloop.board.assign_experiment", return_value=assignment):
+            run = journal.start(db, self.shared)
+            opening = dict(day=1, kind="opening", cash=50000, stock=2, profit=0)
+            token = journal.advise(db, opening)["pending"]
+            journal.confirm(db, token, dict(HELD, choice="start"))
+            token = journal.advise(db, dict(OFFER, actions=["accept", "pass"]))["pending"]
+            journal.confirm(db, token, BOUGHT)
+            fair = dict(EVENT, kind="booth", feasible=["large", "decline"], cash=40500, stock=3)
+            token = journal.advise(db, fair)["pending"]
+            journal.attempt(db, token, dict(action="review", choice="decline"))
+            auction = dict(EVENT, cash=40500, stock=3)
+            first = journal.advance(db, token, dict(new_event=True, no_cost=True, delivered=0, next=auction))
+            self.assertEqual(first["suggested_choice"], "hold")
+            journal.attempt(db, first["pending"], dict(action="review", choice="hold"))
+            trade = dict(OFFER, day=780, cash=40500, stock=6, actions=["accept", "pass"])
+            second = journal.advance(db, first["pending"],
+                                     dict(new_event=True, no_cost=True, delivered=3, next=trade))
+            self.assertEqual(second["policy"], BASE)
+            self.assertFalse(second["eligible_for_policy"])
+            self.assertEqual(second["step"], 5)
+            journal.confirm(db, second["pending"], dict(BOUGHT, stock=7, cash=31000))
+        with journal.journal(self.home) as db:
+            status = journal.status(db)
+            self.assertEqual(status["revision"], run["board"]["revision"])
+            self.assertEqual(status["assignment"], assignment)
+            self.assertEqual([gap["step"] for gap in status["unverified_steps"]], [3, 4])
+            self.assertFalse(status["awaiting_receipts"])
+            self.assertIsNone(status["pending"])
+            closed = journal.finish(db, self.shared, run["run"], CLOSE, all_decisions=True)
+        self.assertEqual(closed["evidence"], "partial")
+        self.assertEqual(closed["coverage"], dict(attested=False, opening=True, early_trades=1,
+                                                 late_trades=1))
+        self.assertEqual(set(closed["contexts"]), {"opening", "buy"})
+        record, = board.read_board(self.shared)
+        self.assertEqual(record["experiment"], dict(assignment, exposures=0, matches=0))
+        self.assertNotIn("delivered", board.encode(record))
+        snapshot = board.aggregate([record])
+        self.assertEqual(snapshot["experiment_runs"], 0)
+        self.assertEqual(snapshot["evidence"]["eligible"], 0)
+        self.assertEqual(snapshot["by_kind"]["buy"], {})
+
+    def test_advance_rejects_unexplained_changes_without_consuming_token(self):
+        with journal.journal(self.home) as db:
+            journal.start(db, self.shared)
+            token = journal.advise(db, EVENT)["pending"]
+            trade = dict(OFFER, day=110)
+            data = dict(new_event=True, no_cost=True, delivered=0, next=trade)
+            with self.assertRaises(ValueError):
+                journal.advance(db, token, data)
+            journal.attempt(db, token, dict(action="review", choice="hold"))
+            for bad in (dict(new_event=False), dict(no_cost=1), dict(delivered=True),
+                        dict(delivered=-1), dict(next=EVENT), dict(next=dict(EVENT, day=111)),
+                        dict(next=dict(trade, cash=50001)), dict(next=dict(trade, day=99)),
+                        dict(next=dict(trade, stock=1)), dict(next=dict(trade, stock=4)),
+                        dict(next=dict(trade, stock=4), delivered=1),
+                        dict(next=dict(trade, stock=4, day=100), delivered=2),
+                        dict(next=dict(trade, quote=0)), dict(next=dict(trade, kind="opening")),
+                        dict(next=dict(trade, kind="other")), dict(note="unbounded")):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    journal.advance(db, token, {**data, **bad})
+            self.assertEqual(journal.status(db)["pending"], token)
+            self.assertEqual(journal.status(db)["unverified_steps"], [])
+            journal.confirm(db, token, HELD)
+
+    def test_trade_and_paid_choices_cannot_bypass_pending(self):
+        for state, intent in (
+            (OFFER, dict(action="pass")),
+            (EVENT, dict(action="review", choice="auction")),
+            (dict(EVENT, kind="booth", feasible=["small"]), dict(action="review", choice="small")),
+            (dict(EVENT, feasible=["auction"]), dict(action="review", choice="hold")),
+            (dict(EVENT, kind="delivery", feasible=["decline"]), dict(action="review", choice="decline")),
+        ):
+            with self.subTest(intent=intent), journal.journal(self.home) as db:
+                run = journal.start(db, self.shared)
+                token = journal.advise(db, state)["pending"]
+                journal.attempt(db, token, intent)
+                with self.assertRaises(ValueError):
+                    journal.advance(db, token, dict(new_event=True, no_cost=True, delivered=0,
+                                                    next=dict(OFFER, day=101, kind="sell")))
+                self.assertEqual(journal.status(db)["pending"], token)
+                journal.exclude(db, run["run"])
+
     def test_persistent_cli_roundtrip_and_recovery(self):
         run = self.cli("start", "--authorized-ranked")["run"]
         self.cli("start", "--authorized-ranked", fail=True)

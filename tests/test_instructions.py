@@ -71,8 +71,10 @@ class ProtocolTests(unittest.TestCase):
         paths = {name: [edge["to"] for edge in spec.get("next", [])]
                  for name, spec in states.items()}
         self.assertEqual([k for k in paths if "act" in paths[k]], ["attempt"])
-        self.assertEqual([k for k in paths if "attempt" in paths[k]], ["advise"])
-        self.assertEqual(set(paths["reconcile"]), {"stop", "confirm", "exclude"})
+        self.assertEqual({k for k in paths if "attempt" in paths[k]}, {"advise", "advance"})
+        self.assertEqual(set(paths["reconcile"]), {"stop", "confirm", "advance", "exclude"})
+        self.assertEqual(states["advance"]["command"], "advance")
+        self.assertEqual(set(paths["advance"]), {"attempt", "stop"})
         self.assertEqual(paths["exclude"], ["stop"])
         self.assertEqual(states["reconcile"]["command"], "status")
         self.assertEqual(states["attempt"]["command"], "attempt")
