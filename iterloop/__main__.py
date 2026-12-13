@@ -8,7 +8,7 @@ import sqlite3
 import sys
 
 from . import board, journal, study
-from .policy import BASE, TRIAL, recommend, verify
+from .policy import BASE, RISK, RISK_TRIALS, TRIAL, recommend, verify
 
 
 def discovery_demo():
@@ -61,7 +61,9 @@ def parser():
     commands.add_parser("instructions", help="English JSON agent protocol; no storage access")
     commands.add_parser("demo", help="isolated example, no persistent state")
     commands.add_parser("board", help="latest private aggregate")
-    commands.add_parser("study", help="between runs: local verified trade analysis, no policy credit")
+    analysis = commands.add_parser("study", help="between runs: local verified trade analysis, no policy credit")
+    analysis.add_argument("--trial", choices=RISK_TRIALS, default=RISK,
+                          help="compare only arms from this trial version (default: %(default)s)")
     commands.add_parser("status", help="local run, last step and pending token")
     start = commands.add_parser("start", allow_abbrev=False,
                                 help="pin a private snapshot; never starts a game")
@@ -97,7 +99,7 @@ def execute(args):
         return demo()
     if args.cmd == "study":
         with journal.read_journal() as db:
-            return study.evaluate(db)
+            return study.evaluate(db, trial=args.trial)
     home, shared = journal.locations()
     if args.cmd == "board":
         return board.aggregate(board.read_board(shared))

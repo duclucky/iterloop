@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v6, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v7, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -222,8 +222,9 @@ the full reference. Synthetic observations:
 Include every feasible trade and the no-trade code. If only the no-trade
 code is feasible, use `"offers":{}` to suggest that code. With exact totals
 the adviser suggests the largest positive net edge against reference
-or no trade if none. Positive ties need review. If any amount or quantity
-is uncertain, omit `offers` and compare manually. Confirm as `review`,
+or no trade if none. Positive ties need review. If only the wholesale pair
+is unidentified, see the [bounded comparison](#unidentified-wholesale-pair).
+Otherwise, for uncertain totals or counts omit `offers` and review. Confirm as `review`,
 `verified`, with the actual `choice` and post-action totals. These menus
 do not count toward trade coverage or nominate rules.
 
@@ -244,7 +245,7 @@ immediate delta or the ledger. Never add proceeds to the score yourself.
 For an authorized **new** run explicitly testing the hypothesis, use
 `python3 -m iterloop start --authorized-ranked --risk-trial` once before
 observing offers. Standard start is unchanged. Check `board.risk_trial`
-or `status.risk_trial` for `reserve-v1`. Never switch an active run.
+or `status.risk_trial` for `reserve-v2`. Never switch an active run.
 Both trial arms apply these **unproven** rules:
 
 - Protect a positive single-card sale premium by accepting rather than
@@ -283,6 +284,9 @@ and stock. Never replay or infer links from adjacency. See
 `synthetic_only.risk_trial.counter` in `instructions`.
 
 **Between runs:** `python3 -m iterloop study` reads only the local journal.
+New trials use `reserve-v2`. Finish active runs on their original client.
+Use `python3 -m iterloop study --trial reserve-v1` for the original trial
+arms. Each version has its own fixed sample; do not pool them.
 `observed` describes thin offers across closed v4 runs, including partial
 ones, by side, visible category and actual action. It does not recover
 missing historical links. The prospective `arms` use at most the **first**
@@ -300,6 +304,46 @@ opportunity, haggle minus accept. This descriptive comparison cannot validate
 the other changes or a whole strategy: missing observations, operator behavior,
 and changing prices or inventory can bias it. It never selects a winner.
 The goal remains $10,000 final profit in one completed ranked run.
+
+### Unidentified wholesale pair
+
+In `reserve-v2` only, if **Best two only** names no cards, use every
+visible individual reference from the same lot. Confirm the pair consists
+of two of those cards. Include repeats, not identifiers. Supply the exact
+displayed price and count for each enabled purchase, even when the trial
+reserve will rule it out. Don't also supply an offer-level `reference`.
+If each exact reference total is already known, use ordinary `offers`.
+
+Synthetic input in cents:
+
+```json
+{"kind":"wholesale","day":120,"cash":16000,"stock":3,"profit":150,
+ "feasible":["lot","best_two","decline"],
+ "pool_references":[3400,3000,3600,3200],
+ "offers":{"lot":{"quantity":4,"quote":10560},"best_two":{"quantity":2,"quote":5940}}}
+```
+
+| Choice | Reference range | Quoted spread | Cash left at quote |
+| --- | ---: | ---: | ---: |
+| Full lot | 13200 | 2640 | 5440 |
+| Any pair | 6200–7000 | 260–1060 | 10060 |
+
+The two lowest and two highest references bound every possible pair.
+The reserve is 4000. The lot's minimum spread beats the pair's maximum
+and zero, so `suggested_choice` is `lot`. With only 12000 cash the lot
+breaks the reserve, but the pair is still positive in every case. If no
+reserve-safe option can be positive, decline. A positive tie, overlap or
+uncertain sign for the best remaining option needs manual review.
+
+These are **quoted reference spreads**, not profit predictions. Never
+infer membership, fees, rounding or prices from discount labels. If the
+pool is incomplete or the price payable, extra charges or quantities are
+unclear, omit both `offers` and `pool_references` for review. No thanks
+has no quote: use the refusal evidence rules. Before buying, recheck the
+terms. Only confirm a verified purchase with matching cash and stock
+movements. Read displayed profit independently; the synthetic example in
+`instructions` shows a change of 750, not 2640. Stop on a mismatch in
+price or quantity; don't replay.
 
 ## What learns
 

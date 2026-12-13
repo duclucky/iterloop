@@ -2,7 +2,9 @@
 
 BASE = "direct-v1"
 TRIAL = "counter-v1"
-RISK = "reserve-v1"
+RISK_V1 = "reserve-v1"
+RISK = "reserve-v2"
+RISK_TRIALS = (RISK_V1, RISK)
 POLICIES = (BASE, TRIAL)
 TARGET = 1_000_000
 LIMIT = 1_000_000_000
@@ -169,7 +171,42 @@ def bundle_choice(state, floor=0):
     return winners[0] if len(winners) == 1 else None
 
 
-def observe(state, *, risk=False):
+def wholesale_bounds(state):
+    """Compare quoted spreads without guessing which two cards are offered."""
+    refs = state["pool_references"]
+    require(type(refs) is list and len(refs) >= 2, "list every card in the visible pool")
+    for value in refs:
+        integer(value, 1)
+    total = sum(refs)
+    integer(total, 1)
+    ordered = sorted(refs)
+    marks = {"lot": (total, total), "best_two": (sum(ordered[:2]), sum(ordered[-2:]))}
+    feasible = state.get("feasible", [])
+    require("decline" in feasible and len(feasible) > 1, "include purchases and the enabled refusal")
+    offers = state["offers"]
+    fields(offers, [code for code in feasible if code != "decline"])
+    analysis = {}
+    for code, offer in offers.items():
+        fields(offer, ("quote", "quantity"))
+        integer(offer["quote"], 1)
+        integer(offer["quantity"], 1)
+        require(offer["quantity"] == (len(refs) if code == "lot" else 2),
+                "quantity does not match the pool or pair")
+        low, high = marks[code]
+        remaining = state["cash"] - offer["quote"]
+        analysis[code] = dict(min_spread=low - offer["quote"], max_spread=high - offer["quote"],
+                              quoted_cash_left=remaining, within_reserve=remaining >= reserve(state["cash"]))
+    allowed = {code: item for code, item in analysis.items() if item["within_reserve"]}
+    if all(item["max_spread"] <= 0 for item in allowed.values()):
+        return analysis, "decline"
+    for code, item in allowed.items():
+        if item["min_spread"] > 0 and all(item["min_spread"] > other["max_spread"]
+                                         for key, other in allowed.items() if key != code):
+            return analysis, code
+    return analysis, None
+
+
+def observe(state, *, risk=False, bounded=False):
     """Validate one observation and return any unambiguous bundle choice."""
     require(type(state) is dict, "expected an observation")
     keys = ("day", "cash", "stock", "profit", "kind")
@@ -182,6 +219,8 @@ def observe(state, *, risk=False):
         keys += ("feasible",)
     if state.get("kind") in BUNDLES and "offers" in state:
         keys += ("offers",)
+        if bounded and state["kind"] == "wholesale" and "pool_references" in state:
+            keys += ("pool_references",)
     if risk and state.get("kind") == "authentication" and "auth" in state:
         keys += ("auth",)
     if state.get("kind") in ("buy", "sell") and "customer_type" in state:
@@ -193,7 +232,7 @@ def observe(state, *, risk=False):
     integer(state["stock"])
     integer(state["profit"], -LIMIT)
     if manual:
-        if "offers" in state:
+        if "offers" in state and "pool_references" not in state:
             return bundle_choice(state, reserve(state["cash"]) if risk else 0)
         return
     integer(state["quote"], 1)
@@ -210,8 +249,8 @@ def observe(state, *, risk=False):
 
 
 def recommend(state, policy, snapshot):
-    risk = snapshot.get("risk_trial") == RISK
-    bundle = observe(state, risk=risk)
+    risk = snapshot.get("risk_trial") in RISK_TRIALS
+    bundle = observe(state, risk=risk, bounded=snapshot.get("risk_trial") == RISK)
     require(policy in POLICIES, "unknown policy")
     trial = snapshot.get("assignment")
     require(not (risk and trial), "cannot mix risk and discovery trials")
@@ -230,6 +269,15 @@ def recommend(state, policy, snapshot):
         if risk and state["kind"] == "wholesale":
             advice["reserve"] = reserve(state["cash"])
             advice["reason"] = "Keep the cash reserve. Compare only known total edges above zero."
+            if "pool_references" in state:
+                advice["quoted_spreads"], choice = wholesale_bounds(state)
+                if choice:
+                    advice["suggested_choice"] = choice
+                    advice["reason"] = ("No reserve-safe positive quoted spread is possible."
+                                        if choice == "decline" else
+                                        "Strictly highest positive quoted spread within reserve for every pair; not profit.")
+                else:
+                    advice["reason"] = "Review: no strict positive spread winner across all possible pairs."
         if "auth" in state:
             advice["analysis"], choice = authentication(state)
             if choice:
