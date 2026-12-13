@@ -115,19 +115,19 @@ def authentication(state):
     if "pass" not in feasible:
         return analysis, None
     scores = {"pass": 0}
-    if "buy_unchecked" in feasible:
+    if "buy_unchecked" in feasible and terms["quote"] <= budget:
         if "fake_loss" not in terms:
             return analysis, None
         loss = terms["fake_loss"]
-        if max(terms["quote"], loss) <= budget:
+        if loss <= budget:
             scores["buy_unchecked"] = p * genuine_edge - (10000 - p) * loss
-    if "verify" in feasible:
+    check_costs = ("fee", "real_price", "success_cost", "failure_cost")
+    if "verify" in feasible and all(terms[k] <= budget for k in check_costs if k in terms):
         if (terms.get("commits") is not True or "success_cost" not in terms
                 or "failure_cost" not in terms):
             return analysis, None
         cost, loss = terms["success_cost"], terms["failure_cost"]
-        if max(cost, loss) <= budget:
-            scores["verify"] = p * (terms["reference"] - cost) - (10000 - p) * loss
+        scores["verify"] = p * (terms["reference"] - cost) - (10000 - p) * loss
     analysis["edge_x10000"] = scores
     best = max(scores.values())
     winners = [k for k, score in scores.items() if score == best]

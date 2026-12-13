@@ -43,6 +43,18 @@ class RiskTests(unittest.TestCase):
         self.assertEqual(self.advice(lot)["action"], "pass")
         self.assertEqual(self.advice(dict(lot, quote=75))["action"], "accept")
 
+    def test_over_budget_options_do_not_require_hypothetical_terms(self):
+        card = dict(EXAMPLES["authentication"], cash=10000)
+        def choice(**changes):
+            return self.advice(dict(card, auth={**card["auth"], **changes})).get("suggested_choice")
+        checked = dict(failure_cost=300, success_cost=7300, commits=True)
+        self.assertEqual(choice(quote=7501, **checked), "verify")
+        self.assertIsNone(choice(quote=7500, **checked))
+        for over in ("fee", "real_price", "success_cost", "failure_cost"):
+            self.assertEqual(choice(fake_loss=6000, **{over: 7501}), "buy_unchecked")
+        self.assertEqual(choice(quote=7501, fee=7501), "pass")
+        self.assertIsNone(choice(fake_loss=6000, real_price=7500))
+
     def test_authentication_is_conditional_on_actual_terms(self):
         card = EXAMPLES["authentication"]
         self.assertNotIn("suggested_choice", self.advice(card))
