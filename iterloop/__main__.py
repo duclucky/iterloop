@@ -50,6 +50,8 @@ def parser():
     finish.add_argument("run")
     finish.add_argument("--closed-ranked", required=True, action="store_true",
                         help="attest a completed, verified normal ranked result")
+    finish.add_argument("--all-decisions", action="store_true",
+                        help="attest uninterrupted logging of every decision from opening to close")
     exclude = commands.add_parser("exclude", help="archive an unverifiable run locally")
     exclude.add_argument("run")
     return cli
@@ -76,7 +78,7 @@ def execute(args):
         if args.cmd == "confirm":
             return journal.confirm(db, args.token, data)
         if args.cmd == "finish":
-            return journal.finish(db, shared, args.run, data)
+            return journal.finish(db, shared, args.run, data, all_decisions=args.all_decisions)
         if args.cmd == "exclude":
             return journal.exclude(db, args.run)
 

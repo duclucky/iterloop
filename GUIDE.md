@@ -29,6 +29,8 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
 1. Kiểm tra `python3 -m iterloop status`. Khi đủ điều kiện và đã xác nhận ván
    xếp hạng mới, chạy `python3 -m iterloop start --authorized-ranked` đúng một lần.
    Giữ mã `run`. Đọc `policy`, `reason` và số mẫu từng nhánh; không đổi giữa ván.
+   Nếu chứng kiến mở cửa D0 hoặc D1, ghi bước `opening` trước tiên theo mục sự
+   kiện. Nếu tham gia muộn hoặc thiếu số liệu, không dựng lại bước mở đầu.
 2. Gửi một JSON vào `python3 -m iterloop advise` **trước** mỗi quyết định:
 
    ```json
@@ -59,7 +61,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    | accept | settled: kiểm tra dòng tiền và tồn kho |
    | pass | passed: không giao dịch |
    | haggle | improved: giá tốt hơn; retained: còn giá cũ; walked: khách đi |
-   | review | verified: đã kiểm tra thủ công |
+   | review | verified: đã kiểm tra thủ công, bắt buộc ghi thêm `choice` |
 
    Sau haggle, nếu UI còn yêu cầu quyết định, lập bước **mới** với giá và nút
    mới. Không giả định giá cũ còn hiệu lực. Nếu giao dịch đã xong, không bấm lại.
@@ -72,6 +74,11 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    ```
 
    Kiểm tra lãi bán + chênh hàng giữ + phần khác khớp lãi cuối (sai số 1 cent).
+   **Chỉ** thêm `--all-decisions` khi đã ghi đủ mọi quyết định từ mở đến đóng cửa.
+   Muốn tính cho chiến thuật phải bắt đầu bằng `opening` D0/D1, có quyết định
+   mua/bán (kể cả bỏ qua) ở cả D0–630 và D631–1260, không lệch chiến thuật.
+   Vào từ D105 hoặc thiếu bước thì ghi kết quả riêng (`partial`), không tính
+   cho chiến thuật. Ván cũ (`legacy`) cũng không được tính.
    Không trừ phí lần nữa. Ghi cả ván lỗ. Xem `board` để biết chiến thuật cho lần
    sau. Dừng, không tự mở ván tiếp. Không cần ảnh hay báo cáo.
 
@@ -80,8 +87,19 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
 Gửi `advise` với đúng 5 trường như
 `{"day":54,"cash":70500,"stock":4,"profit":490,"kind":"auction"}`.
 `review` **không** phải tên nút. Tự so sánh các phương án hiện trên màn hình;
-giữ cùng cách xử lý giữa hai nhánh. Chỉ xác nhận bằng `review` / `verified` và ba
-số sau bước khi biết chắc kết quả tức thì. Đừng gán lợi nhuận tương lai cho nó.
+giữ cùng cách xử lý giữa hai nhánh. Ghi **lựa chọn thực tế** bằng mã `choice`
+trong `choice_codes` và ba số sau bước khi biết chắc kết quả tức thì. Ví dụ giữ
+thẻ thay vì đấu giá:
+
+```json
+{"action":"review","outcome":"verified","choice":"hold","cash":70500,"stock":4,"profit":490}
+```
+
+`opening`: dùng `start` nếu chỉ có thao tác bắt đầu. Khi chọn giữa nhiều phương
+án mở đầu hoặc sự kiện chưa có mã riêng, dùng `opening` hoặc `other` với
+`option_1` đến `option_8` theo thứ tự hiển thị từ trên xuống, trái sang phải.
+Không nhập văn bản tự do. Nếu không xác định được lựa chọn, dừng. Đừng gán
+lợi nhuận tương lai cho bước này.
 
 | kind | Câu hỏi trước khi chọn |
 | --- | --- |
@@ -97,7 +115,7 @@ số sau bước khi biết chắc kết quả tức thì. Đừng gán lợi nh
 ## Khôi phục
 
 `status` hiển thị bước cuối. Nếu `retry_finish` là true, kết quả đã lên bảng
-nhưng sổ riêng chưa đóng; chạy lại `finish` với cùng số liệu và đúng thư mục bảng.
+nhưng sổ riêng chưa đóng; chạy lại `finish` với cùng số liệu, cờ và thư mục bảng.
 Nếu còn `pending`, đối chiếu lịch sử hiển thị trước
 khi ghi kết quả; không tự bấm lại. Nếu không xác minh được, dừng; chỉ dùng
 `python3 -m iterloop exclude RUN` để lưu riêng ván không thể xác minh. Không dùng

@@ -53,6 +53,28 @@ checks structure and consistency, **not** provenance. A trusted agent must
 verify the normal signed-in ranked UI and closing ledger. Anyone with write
 access can fabricate records. Git authorship is not anonymous.
 
+## Which evidence counts
+
+A closing ledger is not proof that a policy produced the result. The board's
+`completed` and `hits` describe **all** verified ledgers. Only `evidence.eligible`
+affects strategy metrics, promotion and decision context. Eligibility requires:
+
+- A verified `opening` as the first observation on D0 or D1.
+- A verified trade decision (including a pass) in each half: D0–630 and
+  D631–1260. Manual reviews do not count as trade decisions.
+- Following the pinned policy and attesting uninterrupted logging with
+  `finish RUN --closed-ranked --all-decisions`.
+
+These checks cannot prove continuity. Never backfill the opening. If joining
+at D105, missing observations or uncertain, omit `--all-decisions`. Late starts
+remain `partial` even with the flag. A complete off-policy run is a `deviation`.
+Manual confirmations require a code from `choice_codes`. Counts describe
+what was chosen, not its effect on final profit.
+
+Upgrade all agents before sharing new results. Existing v1 summaries and runs
+started under v1 stay readable as `legacy`, never eligible. No old files are
+rewritten. Older clients cannot read v2 summaries.
+
 ## What learns
 
 The sample adapter tests **one** difference: haggle instead of accepting an

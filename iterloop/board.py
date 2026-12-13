@@ -11,10 +11,11 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 from uuid import UUID
 
-from .policy import BASE, TRIAL, POLICIES, KINDS, REVIEW, TARGET, LIMIT
+from .policy import BASE, TRIAL, POLICIES, KINDS, REVIEW, CHOICES, TARGET, LIMIT
 from .policy import fields, integer, require
 
-SCHEMA = "ranked-normal-v1"
+LEGACY = "ranked-normal-v1"
+SCHEMA = "ranked-normal-v2"
 EVENTS = KINDS + tuple(REVIEW)
 MIN_RUNS = 30
 MIN_EXPOSED = 15
@@ -32,9 +33,21 @@ def parse(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 
+def evidence(row):
+    if row["schema"] == LEGACY:
+        return "legacy"
+    coverage = row["coverage"]
+    if not all(coverage.values()):
+        return "partial"
+    return "eligible" if row["followed"] else "deviation"
+
+
 def validate(row):
-    fields(row, ("schema", "run", "policy", "profit", "followed", "contexts"))
-    require(row["schema"] == SCHEMA, "wrong source or version")
+    require(type(row) is dict and row.get("schema") in (LEGACY, SCHEMA),
+            "wrong source or version")
+    legacy = row["schema"] == LEGACY
+    keys = ("schema", "run", "policy", "profit", "followed", "contexts")
+    fields(row, keys if legacy else keys + ("coverage",))
     require(type(row["run"]) is str and len(row["run"]) == 32, "invalid run id")
     uid = UUID(hex=row["run"])
     require(uid.version == 4 and uid.hex == row["run"], "expected random run id")
@@ -45,8 +58,17 @@ def validate(row):
     require(type(contexts) is dict and contexts and contexts.keys() <= set(EVENTS),
             "invalid context")
     for kind, stats in contexts.items():
-        fields(stats, ("seen", "triggers", "improved", "retained", "walked", "delta"))
+        keys = ("seen", "triggers", "improved", "retained", "walked", "delta")
+        manual = not legacy and kind in REVIEW
+        fields(stats, keys + ("choices",) if manual else keys)
         integer(stats["seen"], 1, 100_000)
+        if manual:
+            choices = stats["choices"]
+            require(type(choices) is dict and choices.keys() <= set(CHOICES[kind]),
+                    "invalid manual choice")
+            for count in choices.values():
+                integer(count, 1, stats["seen"])
+            require(sum(choices.values()) == stats["seen"], "incorrect choice count")
         integer(stats["triggers"], 0, stats["seen"] if kind in ("buy", "sell") else 0)
         for name in ("improved", "retained", "walked"):
             integer(stats[name], 0, stats["seen"])
@@ -56,23 +78,46 @@ def validate(row):
             expected = stats["triggers"] if row["policy"] == TRIAL else 0
             require(counters == expected, "inconsistent trial counts")
         integer(stats["delta"], -2 * LIMIT * stats["seen"], 2 * LIMIT * stats["seen"])
+    if not legacy:
+        coverage = row["coverage"]
+        fields(coverage, ("attested", "opening", "early_trades", "late_trades"))
+        for flag in ("attested", "opening"):
+            require(type(coverage[flag]) is bool, "invalid coverage flag")
+        require(not coverage["opening"] or "opening" in contexts, "missing opening")
+        for n in ("early_trades", "late_trades"):
+            integer(coverage[n])
+        trades = sum(stats["seen"] for k, stats in contexts.items() if k in KINDS)
+        require(coverage["early_trades"] + coverage["late_trades"] == trades,
+                "trade counts do not match coverage")
 
 
-def summarize(run, policy, profit, entries):
+def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA):
     contexts = {}
     followed = True
-    for entry in entries:
+    coverage = dict(attested=attested, opening=False, early_trades=0, late_trades=0)
+    for index, entry in enumerate(entries):
         kind = entry["before"]["kind"]
+        day = entry["before"]["day"]
+        if index == 0:
+            coverage["opening"] = kind == "opening" and day <= 1
+        if kind in KINDS:
+            coverage["early_trades" if day <= 630 else "late_trades"] += 1
         stats = contexts.setdefault(kind, dict(seen=0, triggers=0, improved=0,
                                                retained=0, walked=0, delta=0))
         stats["seen"] += 1
+        if kind in REVIEW and schema == SCHEMA:
+            counts = stats.setdefault("choices", {})
+            choice = entry["after"]["choice"]
+            counts[choice] = counts.get(choice, 0) + 1
         stats["triggers"] += int(entry["advice"]["trigger"])
         stats["delta"] += entry["effect"]["delta_profit"]
         followed &= entry["effect"]["followed"]
         if entry["after"]["action"] == "haggle":
             stats[entry["after"]["outcome"]] += 1
-    row = dict(schema=SCHEMA, run=run, policy=policy, profit=profit,
+    row = dict(schema=schema, run=run, policy=policy, profit=profit,
                followed=followed, contexts=contexts)
+    if schema == SCHEMA:
+        row["coverage"] = coverage
     validate(row)
     return row
 
@@ -162,19 +207,28 @@ def aggregate(rows):
         previous = unique.setdefault(row["run"], row)
         require(previous == row, "conflicting results for one run")
     ordered = [unique[key] for key in sorted(unique)]
-    groups = {p: [r for r in ordered if r["policy"] == p and r["followed"]]
+    eligible = [r for r in ordered if evidence(r) == "eligible"]
+    groups = {p: [r for r in eligible if r["policy"] == p]
               for p in POLICIES}
+    counts = Counter(map(evidence, ordered))
     arms = {p: metrics(group) for p, group in groups.items()}
     champion, reason = evaluate(arms, groups)
     contexts = {k: {} for k in EVENTS}
     for policy, group in groups.items():
         for kind in EVENTS:
             totals = Counter()
+            choices = Counter()
             for row in group:
-                totals.update(row["contexts"].get(kind, {}))
+                stats = row["contexts"].get(kind, {}).copy()
+                choices.update(stats.pop("choices", {}))
+                totals.update(stats)
             if totals:
                 contexts[kind][policy] = dict(totals)
+                if choices:
+                    contexts[kind][policy]["choices"] = dict(choices)
     return {
+        "schema": SCHEMA,
+        "evidence": {key: counts[key] for key in ("eligible", "partial", "legacy", "deviation")},
         "revision": hashlib.sha256(encode(ordered).encode()).hexdigest()[:16],
         "completed": len(ordered), "deviations": sum(not r["followed"] for r in ordered),
         "target_cents": TARGET, "hits": sum(r["profit"] >= TARGET for r in ordered),
