@@ -231,18 +231,24 @@ def metrics(rows):
     }
 
 
+def risk_guard(a, b):
+    if b["hits"] * a["runs"] < a["hits"] * b["runs"]:
+        return "keep: lower target hit rate"
+    if b["p10"] < a["p10"] - 10_000 or b["median"] < a["median"] - 5_000:
+        return "keep: downside guard"
+    if b["p90"] < a["p90"] + 5_000:
+        return "keep: insufficient upper-tail gain"
+
+
 def evaluate(arms, groups, pair=POLICIES):
     incumbent, candidate = pair
     if any(m["runs"] < MIN_RUNS or m["exposed_runs"] < MIN_EXPOSED
            for m in arms.values()):
         return incumbent, "collect: insufficient runs or actual exposure"
-    a, b = arms[incumbent], arms[candidate]
-    if b["hits"] * a["runs"] < a["hits"] * b["runs"]:
-        return incumbent, "keep: lower target hit rate"
-    if b["p10"] < a["p10"] - 10_000 or b["median"] < a["median"] - 5_000:
-        return incumbent, "keep: downside guard"
-    if b["p90"] < a["p90"] + 5_000:
-        return incumbent, "keep: insufficient upper-tail gain"
+    risk = risk_guard(arms[incumbent], arms[candidate])
+    # Parent policies retain exploration; rejecting an experiment ends sampling.
+    if risk and pair == POLICIES:
+        return incumbent, risk
     # Split by random identifier, not score, date, file order or worker.
     gains = []
     for bit in (0, 1):
@@ -257,6 +263,8 @@ def evaluate(arms, groups, pair=POLICIES):
             if different < 5:
                 return incumbent, "collect: control rarely chose differently"
         gains.append(right["p90"] - left["p90"])
+    if risk:
+        return incumbent, risk
     if min(gains) <= 0:
         return incumbent, "keep: inconsistent upper-tail gain"
     return candidate, "prefer: passed both splits and risk guards"

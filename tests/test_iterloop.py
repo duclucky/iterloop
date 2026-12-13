@@ -274,6 +274,19 @@ class DiscoveryTests(unittest.TestCase):
                     rows[i]["profit"] = 0
             self.assertNotEqual(board.aggregate(rows)["candidates"][0]["status"], "promoted", cause)
 
+    def test_trial_rejection_waits_for_both_splits_even_with_no_gain(self):
+        rows = seed() + prospective()
+        for i in range(50, 90):
+            rows[i]["profit"] = 0
+            if i % 2:
+                rows[i]["experiment"].update(exposures=0, matches=0)
+        snapshot = board.aggregate(rows)
+        self.assertEqual(snapshot["candidates"][0]["status"], "collect")
+        with patch("iterloop.board.secrets.randbelow", return_value=1):
+            self.assertEqual(board.assign_experiment(snapshot, BASE), dict(rule=RULE, arm="candidate"))
+        rows.extend(event_row(i, "hold", 0, "candidate") for i in range(91, 101, 2))
+        self.assertEqual(board.aggregate(rows)["candidates"][0]["status"], "rejected")
+
     def test_trial_schema_rejects_unknown_or_inconsistent_data(self):
         for changes in (dict(rule=dict(RULE, kind="opening", choice="start")),
                         dict(rule=dict(RULE, kind="other", choice="option_1")),
