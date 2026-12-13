@@ -295,7 +295,17 @@ def late_allocation(state, bounds, used):
     """Release at most half the ordinary reserve for a clearly stronger full lot."""
     cash = state["cash"]
     menu = state["kind"] == "wholesale"
-    lot = state["offers"]["lot"] if menu else state
+    if menu:
+        lot = state.get("offers", {}).get("lot")
+        enabled = "lot" in state["feasible"] if "feasible" in state else None
+    else:
+        lot = state
+        enabled = "accept" in state["actions"]
+    floor = (cash + 7) // 8
+    allocation = dict(standard_reserve=reserve(cash), minimum_cash=floor, lot_enabled=enabled,
+                      already_used=used, exception=False)
+    if lot is None:
+        return dict(allocation, quoted_cash_left=None, lot_spread=None, rival_ceiling=None, needed_release=None)
     if bounds:
         spread = bounds["lot"]["min_spread"]
         rival = bounds.get("best_two", {}).get("max_spread", 0)
@@ -305,14 +315,13 @@ def late_allocation(state, bounds, used):
         rival = pair["reference"] - pair["quote"] if pair else 0
     remaining = cash - lot["quote"]
     release = max(0, reserve(cash) - remaining)
-    floor = (cash + 7) // 8
     advantage = spread - max(0, rival)
-    eligible = (not used and (menu or "accept" in state["actions"])
+    eligible = (not used and enabled
                 and release > 0 and remaining >= floor
                 and spread * 5 >= lot["quote"] and advantage > release)
-    return dict(standard_reserve=reserve(cash), minimum_cash=floor, quoted_cash_left=remaining,
+    return dict(allocation, quoted_cash_left=remaining,
                 lot_spread=spread, rival_ceiling=max(0, rival), needed_release=release,
-                already_used=used, exception=eligible)
+                exception=eligible)
 
 
 def recommend(state, policy, snapshot, *, release_used=False):
@@ -346,7 +355,7 @@ def recommend(state, policy, snapshot, *, release_used=False):
                                         "Strictly highest positive quoted spread within reserve for every pair; not profit.")
                 else:
                     advice["reason"] = "Review: no strict positive spread winner across all possible pairs."
-            if late and "lot" in state.get("offers", {}):
+            if late:
                 capital = late_allocation(state, advice.get("quoted_spreads"), release_used)
                 capital["standard_choice"] = advice.get("suggested_choice")
                 advice["capital"] = capital

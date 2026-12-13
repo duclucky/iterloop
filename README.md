@@ -331,7 +331,9 @@ See `synthetic_only.risk_trial.late_lot` for a complete worked menu.
 Between runs, review `study.capital` in closed-run order. Compare verified
 `late_offers` with the quarter rule's `standard_choice`, not a hypothetical
 return. Check later cash and missed affordability, including negative
-`quoted_cash_left`. An unverified decline contributes nothing.
+`quoted_cash_left`. Verified declines remain visible even without a lot
+quote. Missing prices stay null; a disabled lot is not proof of a cash
+shortfall. An unverified decline contributes nothing.
 
 For an isolated marked trade only, optionally include `isolated_worth` with
 directly observed `before` and `after` net worth in cents at confirmation.

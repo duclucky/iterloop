@@ -114,7 +114,7 @@ class RiskTests(unittest.TestCase):
         pair = dict(before, feasible=["best_two", "decline"], cash=22000,
                     offers={"best_two": before["offers"]["best_two"]})
         self.assertEqual(self.advice(pair)["suggested_choice"], "decline")
-        self.assertNotIn("capital", self.advice(pair))
+        self.assertFalse(self.advice(pair)["capital"]["lot_enabled"])
         missing = {k: v for k, v in before.items() if k not in ("pool_references", "offers")}
         self.assertNotIn("suggested_choice", self.advice(missing))
 
@@ -380,6 +380,23 @@ class StudyTests(unittest.TestCase):
         shared = board.encode(board.read_board(self.shared))
         for field in ("isolated_worth", "capital", "standard_choice", "estimated_change"):
             self.assertNotIn(field, shared)
+
+    def test_verified_late_refusal_keeps_disabled_or_unknown_lot_visible(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, BASE)
+            base = dict(day=900, kind="wholesale", stock=3, cash=100, profit=100)
+            intent = dict(action="review", choice="decline")
+            result = dict(intent, outcome="verified", stock=3, cash=100, profit=100)
+            for state in (dict(base, feasible=["decline"], offers={}), base):
+                self.act(db, state, intent, result)
+            journal.finish(db, self.shared, run, LEDGER)
+            disabled, unknown = study.evaluate(db)["capital"][0]["late_offers"]
+            self.assertFalse(disabled["lot_enabled"])
+            self.assertIsNone(unknown["lot_enabled"])
+            for offer in (disabled, unknown):
+                self.assertEqual(offer["actual"], "decline")
+                self.assertFalse(offer["exception"])
+                self.assertIsNone(offer["quoted_cash_left"])
 
     def test_unverified_decline_neither_consumes_nor_scores_capital(self):
         with journal.journal(self.home) as db:
