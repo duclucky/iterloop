@@ -277,6 +277,12 @@ class JournalTests(unittest.TestCase):
             db.execute("UPDATE runs SET snapshot=?", (board.encode(snapshot),))
             before = dict(day=105, kind="auction", cash=50000, stock=2, profit=-12)
             step = journal.advise(db, before)
+            entry = journal.status(db)["last"]
+            del entry["advice"]["choice_codes"]
+            db.execute("UPDATE steps SET entry=?", (board.encode(entry),))
+            recovered = journal.status(db)
+            self.assertEqual(recovered["pending"], step["pending"])
+            self.assertIn("hold", recovered["last"]["advice"]["choice_codes"])
             journal.confirm(db, step["pending"], dict(action="review", outcome="verified",
                             choice="hold", cash=50000, stock=2, profit=-12))
             result = journal.finish(db, self.shared, started["run"], CLOSE, all_decisions=True)

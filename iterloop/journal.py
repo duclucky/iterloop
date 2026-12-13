@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from . import board
 from .board import encode, parse
-from .policy import LIMIT, TARGET, fields, integer, recommend, require, verify
+from .policy import CHOICES, LIMIT, TARGET, fields, integer, recommend, require, verify
 
 
 def private_dir(path):
@@ -72,11 +72,15 @@ def status(db):
         return {"active": False, "latest": dict(latest) if latest else None}
     step = last(db, run)
     snap = parse(run["snapshot"])
+    entry = parse(step["entry"]) if step else None
+    if step and step["pending"] and entry["before"]["kind"] in CHOICES:
+        # A pending v1 review predates choice codes; retain its original token.
+        entry["advice"]["choice_codes"] = CHOICES[entry["before"]["kind"]]
     return {
         "active": True, "run": run["id"], "policy": run["policy"],
         "retry_finish": published(run),
         "revision": snap["revision"], "steps": step["seq"] if step else 0,
-        "last": parse(step["entry"]) if step else None,
+        "last": entry,
         "pending": step["token"] if step and step["pending"] else None,
     }
 
