@@ -79,6 +79,14 @@ unresolved receipt makes the record partial. See [examples](README.md#reading-th
 
 ## Learning between runs
 
+For the [entry trial](README.md#optional-entry-trial), use only
+`--entry-trial` on an authorized fresh start. Check `entry-v1` and
+`entry_arm`. Follow `entry_trial.buys` in the protocol: capture
+`free_counter` on single buys identically in both arms. Only the counter
+arm tries once on eligible asks at or above reference. Link the next
+decision and protect the quarter reserve. No hires. Compare closing
+profit between runs with `study --trial entry-v1`, not quote changes.
+
 For the separate [buyer traffic experiment](README.md#optional-buyer-traffic-trial),
 start an authorized fresh run with `--buyer-trial` **instead** of
 `--risk-trial`. Check `buyers-v2` and the pinned `buyer_arm`. Follow

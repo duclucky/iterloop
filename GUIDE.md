@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v12, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v13, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -224,6 +224,19 @@ Ván mới dùng `reserve-v4`. Xem riêng từng nhóm cũ bằng `study --trial
 hoặc thay phiên bản bằng `reserve-v1` hay `reserve-v2`. Trong `exits`, ưu tiên mức thay đổi lợi nhuận
 hiển thị ngay sau quyết định, tách khỏi tiền thu về và lợi nhuận cuối ván.
 Giá tham chiếu cuối cùng không chứng minh giá trị chốt sổ.
+
+### Thử mặc cả thay vì bỏ qua thẻ đắt
+
+Chỉ dùng `--entry-trial` cho ván mới được phép thử, không ghép cờ khác.
+Kiểm tra `entry-v1` và `entry_arm`. Khi mua lẻ, cả hai nhóm chỉ ghi
+`free_counter: true` nếu mặc cả miễn phí, không ràng buộc và còn được
+quyết định riêng hoặc khách bỏ đi. Khi giá không dưới tham chiếu,
+đủ tiền và cả hai nút mua và mặc cả đều bật, nhóm `counter` mặc cả
+một lần nếu đủ điều kiện, nhóm `pass` bỏ qua. Dùng `counter_token`
+để nối đúng thẻ. Chỉ chốt giá mới dưới tham chiếu, còn ít nhất 25%
+tiền và đủ trả các khoản phải trả. Không thuê người. Xem
+[quy trình](README.md#optional-entry-trial). Giữa các ván so lãi chốt
+sổ theo nhóm ban đầu bằng `study --trial entry-v1`, không dùng chênh giá.
 
 ### Thử nghiệm thuê người thu hút khách mua
 

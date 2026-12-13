@@ -12,7 +12,9 @@ BUYER_TRIALS = (BUYERS_V1, BUYERS)
 BUYER_ARMS = ("hire", "no_hire")
 BUYER_FEE = 9000
 BUYER_WINDOW = 105
-CAPITAL_TRIALS = (RISK, *BUYER_TRIALS)
+ENTRY = "entry-v1"
+ENTRY_ARMS = ("counter", "pass")
+CAPITAL_TRIALS = (RISK, *BUYER_TRIALS, ENTRY)
 EXIT_TRIALS = (RISK_V3, *CAPITAL_TRIALS)
 RISK_TRIALS = (RISK_V1, RISK_V2, *EXIT_TRIALS)
 LATE_START = 841
@@ -264,9 +266,9 @@ def observe(state, *, version=None):
     elif state.get("kind") == "full_set" and "set_menu" in state:
         keys += ("set_menu",)
     risk = version in RISK_TRIALS
-    if version in BUYER_TRIALS and state.get("kind") == "staff":
+    if version in (*BUYER_TRIALS, ENTRY) and state.get("kind") == "staff":
         require("decline" in state.get("feasible", []), "verify and include the free no-hire option")
-        if "traffic" in state:
+        if version in BUYER_TRIALS and "traffic" in state:
             keys += ("traffic",)
             terms = state["traffic"]
             fields(terms, ("fee", "from_pct", "to_pct", "safe_game_fee"))
@@ -287,6 +289,9 @@ def observe(state, *, version=None):
             require(type(terms["free_counter"]) is bool, "expected explicit counter terms")
     if risk and state.get("kind") == "authentication" and "auth" in state:
         keys += ("auth",)
+    if version == ENTRY and state.get("kind") == "buy" and "free_counter" in state:
+        require(type(state["free_counter"]) is bool, "expected explicit buy counter terms")
+        keys += ("free_counter",)
     if state.get("kind") in ("buy", "sell") and "customer_type" in state:
         require(state["customer_type"] in CUSTOMERS, "unknown customer category")
         keys += ("customer_type",)
@@ -381,7 +386,7 @@ def buyer_opportunity(state, arm, used):
     return dict(arm=arm, eligible=all(checks.values()), checks=checks)
 
 
-def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False):
+def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False, linked_buy=False):
     risk = snapshot.get("risk_trial") in RISK_TRIALS
     bundle = observe(state, version=snapshot.get("risk_trial"))
     require(policy in POLICIES, "unknown policy")
@@ -389,6 +394,9 @@ def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False):
     require(not (risk and trial), "cannot mix risk and discovery trials")
     late = snapshot.get("risk_trial") in CAPITAL_TRIALS and state["day"] >= LATE_START
     buyers = snapshot.get("risk_trial") in BUYER_TRIALS
+    entry = snapshot.get("risk_trial") == ENTRY
+    if entry:
+        require(policy == BASE and snapshot.get("entry_arm") in ENTRY_ARMS, "invalid entry trial assignment")
     if buyers:
         require(policy == BASE and snapshot.get("buyer_arm") in BUYER_ARMS, "invalid buyer trial assignment")
     change = None
@@ -400,6 +408,8 @@ def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False):
                   "choice_codes": CHOICES[state["kind"]]}
         if change and event_exposed(state, change):
             advice["suggested_choice"] = change
+        if entry and state["kind"] == "staff":
+            advice.update(no_hire=True, suggested_choice="decline", reason="No hires in either entry arm.")
         if buyers and state["kind"] == "staff":
             traffic = buyer_opportunity(state, snapshot["buyer_arm"], buyer_used)
             hire = traffic["eligible"] and traffic["arm"] == "hire"
@@ -464,7 +474,7 @@ def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False):
     else:
         action, reason = "accept", "positive edge at the visible quote"
 
-    # The two arms differ only on thin, already-favorable single-card quotes.
+    # Keep thin-edge exposures separate from counters on otherwise rejected asks.
     trigger = action == "accept" and "haggle" in enabled and edge * 100 <= mark * 8
     if risk and kind == "sell":
         trigger = False
@@ -480,6 +490,18 @@ def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False):
         "shadow": other, "trigger": trigger, "edge_cents": edge,
         "context": snapshot["by_kind"][kind],
     }
+    if entry and kind == "buy":
+        if linked_buy:
+            advice["reserve"] = reserve(state["cash"])
+            if action == "accept" and state["cash"] - price < advice["reserve"]:
+                advice.update(action="pass", shadow="pass", reason="counter price breaks the cash reserve")
+        elif edge <= 0:
+            eligible = affordable and "accept" in enabled and "haggle" in enabled and state.get("free_counter", False)
+            advice["entry_eligible"] = eligible
+            if eligible and snapshot["entry_arm"] == "counter":
+                advice.update(action="haggle", reason="try one free nonbinding counter instead of passing")
+            elif eligible:
+                advice["shadow"] = "haggle"
     if exit_analysis is not None:
         advice["exit_analysis"] = exit_analysis
     if capital:
@@ -523,6 +545,9 @@ def verify(state, decision, result):
     valid = {"accept": ("settled",), "pass": ("passed",),
              "haggle": ("improved", "retained", "walked"), "review": ("verified",)}
     require(outcome in valid[action], "action and outcome disagree")
+    if decision.get("no_hire") and choice == "decline":
+        require(result["stock"] == state["stock"] and result["cash"] == state["cash"],
+                "unexpected movement on staff decline")
     if "traffic" in decision:
         require(choice == "decline" or choice == decision["suggested_choice"] == "buyers",
                 "out-of-scope hire; stop and reconcile")

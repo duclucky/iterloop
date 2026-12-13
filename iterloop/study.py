@@ -3,7 +3,8 @@
 from collections import Counter
 
 from . import board, journal
-from .policy import BASE, BUYER_ARMS, BUYER_TRIALS, BUYER_WINDOW, EXIT_TRIALS, RISK, RISK_TRIALS, TRIAL, require
+from .policy import BASE, BUYER_ARMS, BUYER_TRIALS, BUYER_WINDOW, ENTRY, ENTRY_ARMS
+from .policy import EXIT_TRIALS, RISK, RISK_TRIALS, TRIAL, require
 
 SAMPLE = 30
 STARTING_CENTS = 300_000
@@ -72,23 +73,26 @@ def decisions(db, run_id):
             yield seq, entry, follow if follow.get("counter_step") == seq else None
 
 
-def exit_record(seq, entry, follow):
+def trade_record(seq, entry, follow):
     before, after = entry["before"], entry["after"]
     steps = [entry, follow] if follow else [entry]
     final = steps[-1]["after"]
     complete = (final["outcome"] in ("settled", "passed", "walked") and
                 all(e.get("attempt") == {"action": e["after"]["action"]} for e in steps))
-    sale = complete and final["outcome"] == "settled"
-    terms = before.get("exit", {})
     return dict(step=seq, action=after["action"], recommended=entry["advice"]["action"],
                 followed=all(e["effect"]["followed"] for e in steps) if complete else None,
                 follow_quote=follow["before"]["quote"] if follow else None,
                 outcome=final["outcome"] if complete else "incomplete",
                 displayed_profit_change=sum(e["effect"]["delta_profit"] for e in steps) if complete else None,
-                proceeds=steps[-1]["effect"]["delta_cash"] if sale else None,
                 counter_result=after["outcome"] if after["action"] == "haggle" else None,
-                quote=before["quote"], reference=before["reference"],
-                hold_value=terms.get("hold_value"), lot_card=terms.get("lot_card"),
+                quote=before["quote"], reference=before["reference"])
+
+
+def exit_record(seq, entry, follow):
+    terms = entry["before"].get("exit", {})
+    trade = trade_record(seq, entry, follow)
+    proceeds = (follow or entry)["effect"]["delta_cash"] if trade["outcome"] == "settled" else None
+    return dict(trade, proceeds=proceeds, hold_value=terms.get("hold_value"), lot_card=terms.get("lot_card"),
                 lot_price=entry["advice"]["exit_analysis"].get("lot_price"))
 
 
@@ -149,17 +153,28 @@ def buyer_window(entries, day):
     return stats
 
 
-def buyer_run(db, run):
+def assigned_run(db, run, trial):
     rows = db.execute("SELECT entry FROM steps WHERE run=? ORDER BY seq", (run["id"],))
     entries = [board.parse(row["entry"]) for row in rows]
-    staff = [(i, e) for i, e in enumerate(entries) if e["before"]["kind"] == "staff"]
-    failed = Counter(name for _, entry in staff
-                     for name, passed in entry["advice"]["traffic"]["checks"].items() if not passed)
     record = dict(closing_profit=board.parse(run["summary"])["closing_ledger"]["profit"],
-                  staff_menus=len(staff), failed_checks=dict(failed), opportunity=None,
                   gaps=sum("gap" in e for e in entries),
                   unmarked=sum("attempt" not in e for e in entries),
                   deviations=sum(not e["effect"]["followed"] for e in entries if "gap" not in e))
+    if trial == ENTRY:
+        offers = []
+        for seq, entry in enumerate(entries, 1):
+            if not entry["advice"].get("entry_eligible"):
+                continue
+            follow = entries[seq] if seq < len(entries) and entries[seq].get("counter_step") == seq else None
+            trade = trade_record(seq, entry, follow)
+            bought = trade["outcome"] == "settled"
+            offers.append(dict(trade, debit=-(follow or entry)["effect"]["delta_cash"] if bought else None))
+        return dict(record, offers=offers)
+
+    staff = [(i, e) for i, e in enumerate(entries) if e["before"]["kind"] == "staff"]
+    failed = Counter(name for _, entry in staff
+                     for name, passed in entry["advice"]["traffic"]["checks"].items() if not passed)
+    record.update(staff_menus=len(staff), failed_checks=dict(failed), opportunity=None)
     for i, entry in staff:
         if not entry["advice"]["traffic"]["eligible"]:
             continue
@@ -177,31 +192,43 @@ def buyer_run(db, run):
     return record
 
 
-def buyer_study(db, trial):
-    arms = {arm: dict(assigned=0, excluded=0, outside_sample=0, runs=[]) for arm in BUYER_ARMS}
+def assigned_study(db, trial):
+    key, labels = ("entry_arm", ENTRY_ARMS) if trial == ENTRY else ("buyer_arm", BUYER_ARMS)
+    arms = {arm: dict(assigned=0, excluded=0, outside_sample=0, runs=[]) for arm in labels}
     for run in db.execute("SELECT * FROM runs ORDER BY rowid"):
         snap = board.parse(run["snapshot"])
         if snap.get("risk_trial") != trial or snap.get("schema") != board.SCHEMA:
             continue
-        arm = arms[snap["buyer_arm"]]
+        arm = arms[snap[key]]
         arm["assigned"] += 1
         if arm["assigned"] > SAMPLE:
             arm["outside_sample"] += 1
         elif run["state"] == "excluded":
             arm["excluded"] += 1
         else:
-            arm["runs"].append(buyer_run(db, run))
+            arm["runs"].append(assigned_run(db, run, trial))
     for arm in arms.values():
         runs = arm["runs"]
-        offers = [r["opportunity"] for r in runs if r["opportunity"]]
-        arm.update(closed=len(runs), no_opportunity=len(runs) - len(offers),
+        arm.update(closed=len(runs),
                    mean_closing_profit=sum(r["closing_profit"] for r in runs) / SAMPLE
-                   if len(runs) == SAMPLE else None,
+                   if len(runs) == SAMPLE else None)
+        if trial == ENTRY:
+            offers = [o for r in runs for o in r["offers"]]
+            arm.update(no_opportunity=sum(not r["offers"] for r in runs), opportunities=len(offers),
+                       incomplete=sum(o["outcome"] == "incomplete" for o in offers),
+                       conversions=sum(o["action"] == "haggle" and o["outcome"] == "settled"
+                                       and o["followed"] for o in offers))
+            continue
+        offers = [r["opportunity"] for r in runs if r["opportunity"]]
+        arm.update(no_opportunity=len(runs) - len(offers),
                    verified_hires=sum(o["actual"] == "buyers" for o in offers),
                    verified_declines=sum(o["actual"] == "decline" for o in offers),
                    unverified=sum(o["actual"] is None for o in offers))
     status = ("incomplete" if any(a["excluded"] for a in arms.values()) else
               "collect" if any(a["closed"] < SAMPLE for a in arms.values()) else "descriptive_only")
+    if trial == ENTRY:
+        return dict(trial=trial, status=status, sample_per_arm=SAMPLE, arms=arms, policy_credit=False,
+                    warning="Compare closing profit by assignment only. Conversions and debits are not profit.")
     return dict(trial=trial, status=status, sample_per_arm=SAMPLE, arms=arms,
                 window_days=BUYER_WINDOW, policy_credit=False,
                 warning="Partial-run diagnostics only. No efficacy estimate. Proceeds are not profit.")
@@ -211,8 +238,8 @@ def evaluate(db, trial=RISK):
     require(trial in RISK_TRIALS, "unknown trial")
     require(not db.execute("SELECT 1 FROM runs WHERE state='active'").fetchone(),
             "inspect the study only between runs")
-    if trial in BUYER_TRIALS:
-        return buyer_study(db, trial)
+    if trial in (*BUYER_TRIALS, ENTRY):
+        return assigned_study(db, trial)
     arms = {p: dict(counts(), assigned=0, no_offer=0, excluded=0, outside_sample=0)
             for p in (BASE, TRIAL)}
     observed = {"buy": {}, "sell": {}}
@@ -220,7 +247,7 @@ def evaluate(db, trial=RISK):
     capital = []
     for run in db.execute("SELECT * FROM runs ORDER BY rowid"):
         snap = board.parse(run["snapshot"])
-        if snap.get("schema") != board.SCHEMA or snap.get("risk_trial") in BUYER_TRIALS:
+        if snap.get("schema") != board.SCHEMA or snap.get("risk_trial") in (*BUYER_TRIALS, ENTRY):
             continue
         pilot = snap.get("risk_trial") == trial
         arm = arms[run["policy"]]
