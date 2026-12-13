@@ -75,9 +75,10 @@ def status(db):
     entry = parse(step["entry"]) if step else None
     if step and step["pending"] and entry["before"]["kind"] in CHOICES:
         # A pending v1 review predates choice codes; retain its original token.
-        entry["advice"]["choice_codes"] = CHOICES[entry["before"]["kind"]]
+        entry["advice"].setdefault("choice_codes", CHOICES[entry["before"]["kind"]])
     return {
         "active": True, "run": run["id"], "policy": run["policy"],
+        "assignment": snap.get("assignment"),
         "retry_finish": published(run),
         "revision": snap["revision"], "steps": step["seq"] if step else 0,
         "last": entry,
@@ -90,6 +91,7 @@ def start(db, shared):
     snap = board.aggregate(board.read_board(shared))
     run_id = uuid4().hex
     policy = board.assign(snap)
+    snap["assignment"] = board.assign_experiment(snap, policy)
     db.execute("INSERT INTO runs VALUES(?,?,?,'active',NULL,?)",
                (run_id, encode(snap), policy, str(shared)))
     return {"run": run_id, "policy": policy, "board": snap}
@@ -133,10 +135,11 @@ def finish(db, shared, run_id, ledger, *, all_decisions=False):
     require(abs(total - ledger["profit"]) <= 1, "recheck closing ledger; do not deduct fees twice")
     entries = db.execute("SELECT entry FROM steps WHERE run=? ORDER BY seq", (run_id,))
     # Existing journals must retry publication with the original wire format.
-    schema = parse(run["snapshot"]).get("schema", board.LEGACY)
+    snapshot = parse(run["snapshot"])
+    schema = snapshot.get("schema", board.LEGACY)
     row = board.summarize(run_id, run["policy"], ledger["profit"],
                           (parse(entry[0]) for entry in entries),
-                          attested=all_decisions, schema=schema)
+                          attested=all_decisions, schema=schema, assignment=snapshot.get("assignment"))
     # The local transaction may be retried after a crash; publication is immutable.
     board.publish(shared, row)
     db.execute("UPDATE runs SET state='closed', summary=? WHERE id=?",

@@ -32,6 +32,16 @@ CHOICES = {
     "authentication": ("verify", "buy_unchecked", "pass"),
     "other": OPTIONS,
 }
+EVENT_RULES = {k: v for k, v in CHOICES.items() if k not in ("opening", "other")}
+
+
+def rule(policy, kind, choice):
+    if kind in ("buy", "sell"):
+        require(choice == ("haggle" if policy == BASE else "accept"), "invalid trade change")
+    else:
+        require(type(kind) is str and choice in EVENT_RULES.get(kind, ()), "invalid event rule")
+    require(policy in POLICIES, "invalid parent policy")
+    return {"policy": policy, "kind": kind, "choice": choice}
 
 
 def require(condition, message):
@@ -49,10 +59,21 @@ def fields(data, names):
             "expected exactly: " + ", ".join(names))
 
 
+def event_exposed(state, choice):
+    feasible = state.get("feasible", [])
+    return len(feasible) >= 2 and choice in feasible
+
+
 def observe(state):
     require(type(state) is dict, "expected an observation")
     keys = ("day", "cash", "stock", "profit", "kind")
     manual = state.get("kind") in tuple(REVIEW)
+    if manual and "feasible" in state:
+        codes = EVENT_RULES.get(state["kind"], ())
+        feasible = state["feasible"]
+        require(type(feasible) is list and feasible and all(c in codes for c in feasible)
+                and len(feasible) == len(set(feasible)), "list unique feasible event codes")
+        keys += ("feasible",)
     fields(state, keys if manual else keys + ("quote", "reference", "actions"))
     integer(state["day"], 0, 1260)
     integer(state["cash"])
@@ -76,10 +97,17 @@ def observe(state):
 def recommend(state, policy, snapshot):
     observe(state)
     require(policy in POLICIES, "unknown policy")
+    trial = snapshot.get("assignment")
+    change = None
+    if trial and trial["arm"] == "candidate" and trial["rule"]["kind"] == state["kind"]:
+        change = trial["rule"]["choice"]
     if state["kind"] in REVIEW:
-        return {"action": "review", "reason": REVIEW[state["kind"]], "trigger": False,
-                "policy": policy, "context": snapshot["by_kind"][state["kind"]],
-                "choice_codes": CHOICES[state["kind"]]}
+        advice = {"action": "review", "reason": REVIEW[state["kind"]], "trigger": False,
+                  "policy": policy, "context": snapshot["by_kind"][state["kind"]],
+                  "choice_codes": CHOICES[state["kind"]]}
+        if change and event_exposed(state, change):
+            advice["suggested_choice"] = change
+        return advice
     kind, price, mark = state["kind"], state["quote"], state["reference"]
     buying = kind in ("buy", "lot")
     edge = mark - price if buying else price - mark
@@ -98,7 +126,7 @@ def recommend(state, policy, snapshot):
     trigger = action == "accept" and "haggle" in enabled and edge * 100 <= mark * 8
     other = action
     if trigger:
-        if policy == TRIAL:
+        if (change or ("haggle" if policy == TRIAL else "accept")) == "haggle":
             action, reason = "haggle", "test a counter on a thin edge; visitor may walk"
         else:
             other = "haggle"
@@ -114,8 +142,14 @@ def verify(state, decision, result):
     keys = ("action", "outcome", "cash", "stock", "profit")
     manual = state["kind"] in REVIEW
     fields(result, keys + ("choice",) if manual else keys)
+    followed = result["action"] == decision["action"]
     if manual:
-        require(result["choice"] in CHOICES[state["kind"]], "invalid choice for this event")
+        choice = result["choice"]
+        require(choice in CHOICES[state["kind"]], "invalid choice for this event")
+        if "feasible" in state and choice not in state["feasible"]:
+            followed = False
+        if "suggested_choice" in decision and choice != decision["suggested_choice"]:
+            followed = False
     integer(result["cash"])
     integer(result["stock"])
     integer(result["profit"], -LIMIT)
@@ -138,7 +172,7 @@ def verify(state, decision, result):
         if state["kind"] in ("buy", "sell"):
             require(abs(change) == 1, "expected one card to change hands")
     return {
-        "followed": action == decision["action"],
+        "followed": followed,
         "delta_profit": result["profit"] - state["profit"],
         "delta_cash": result["cash"] - state["cash"],
     }

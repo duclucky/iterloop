@@ -4,7 +4,8 @@ A toolkit for agents to learn from experience, evaluate decisions, and refine st
 
 **Thử ngay:** cần Python 3.11 trở lên, không cần cài thư viện. Chạy lệnh `demo`
 bên dưới. Dữ liệu mẫu không phải kết quả chơi. Đọc [hướng dẫn cho agent](AGENTS.md)
-và [cách xử lý từng lượt](GUIDE.md). Không tự mở game hoặc chơi tiếp.
+và [cách xử lý từng lượt](GUIDE.md). Công cụ tự tìm quy tắc mới từ các ván
+đủ dữ liệu, rồi so sánh trên các ván khác. Không tự mở game hoặc chơi tiếp.
 
 ## Try it offline
 
@@ -17,7 +18,9 @@ python3 -B -m unittest discover -s tests -v
 
 No install, API key or service. Demo compares **accept** and **haggle** on the same
 synthetic quote. The second action changes only because we feed the selector
-deliberately strong, fictional evidence. It never reads or writes your board.
+deliberately strong, fictional evidence. Under `discovery` it also derives an
+auction rule from ten fictional histories and tests it on 80 separate examples.
+It never reads or writes your board.
 This tests the mechanism, not the quality or attainability of a strategy.
 
 Give a new browser-capable agent this first task:
@@ -73,11 +76,13 @@ what was chosen, not its effect on final profit.
 
 Upgrade all agents before sharing new results. Existing v1 summaries and runs
 started under v1 stay readable as `legacy`, never eligible. No old files are
-rewritten. Older clients cannot read v2 summaries.
+rewritten. Eligible v2 records can seed proposals but cannot count as tests
+of new rules. Runs already started under v2 finish as v2. Older clients
+cannot read the new v3 summaries.
 
 ## What learns
 
-The sample adapter tests **one** difference: haggle instead of accepting an
+The initial comparison tests **one** difference: haggle instead of accepting an
 already favorable single-card offer when the visible edge is at most 8% of
 reference and both actions are enabled. Other actions are held constant.
 Initial assignment is random 50/50. The other policy's proposed action is a
@@ -100,7 +105,43 @@ It favors the challenger only if:
 After a verdict the favored arm gets 80% of new assignments; the rest check
 whether the preference still holds. Rebuilding from all results automatically
 reverts to the baseline if a guard fails. The pinned revision and policy stay in
-the journal. These are **heuristic gates**, not a statistical guarantee. Different
+the journal.
+
+### Discovering new strategies
+
+`board` rebuilds `candidates` from eligible runs **without** an experiment.
+Each rule is a bounded triple: parent policy, event kind and choice. The kit
+doesn't write code, invent buttons or learn arbitrary strategies.
+
+- **Event:** within a parent policy, compare final profits of runs consistently
+  choosing one code with runs consistently choosing another code for that kind.
+  Mixed choices, openings and generic options do not nominate rules. Each run
+  counts once. At least five per group and a $50 median advantage nominate a choice.
+- **Negotiation:** use runs with thin-edge opportunities on only one side
+  (buy or sell). If one policy leads by at least $50 in median profit there
+  but trails on the other side (five runs per policy per side), propose
+  switching just that side. The original cash, margin and action guards stay on.
+
+These associations only nominate a rule. `start` first draws a parent as above,
+then pins at most one matching experiment in `board.assignment`. At least 20%
+stay outside experiments. While collecting, assigned runs split randomly 50/50
+between the candidate and unchanged parent (control). No old result is replayed
+as a counterfactual. Both arms stay out of parent metrics, context and discovery.
+Only eligible summaries tagged at start for **that exact rule** test it. Team
+members must use the same criteria for recording feasible alternatives in both arms.
+
+The same run, exposure, split and risk gates apply to each test. Exposure means
+the target trade trigger or a verified event with the proposed choice and at
+least one feasible alternative. Each half also needs five exposed control runs
+where the actual choice differed at least once. `promoted` rules get 80% candidate
+vs 20% control when assigned. If promoted and collecting pools coexist, the
+promoted pool gets 80% of experiments; selection within a pool is uniform.
+`rejected` rules receive no new assignments. A failed guard or loss of seed
+support stops preference on the next snapshot; it never alters an active run.
+Results for a rule no longer proposed stay on disk and count again if the
+same rule returns. `experiment_runs` counts all eligible assigned results.
+
+These are **heuristic gates**, not a statistical guarantee. Different
 operators, starting conditions, rare triggers, selective logging and repeated
 comparisons can bias them. If exposure remains sparse, redesign the experiment
 rather than claiming a win. For another experiment, change one rule, add tests,

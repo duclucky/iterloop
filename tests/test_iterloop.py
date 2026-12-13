@@ -24,7 +24,7 @@ def row(i, policy=BASE, profit=0, exposed=True):
                  retained=int(exposed and policy == TRIAL))
     opening = dict(seen=1, triggers=0, improved=0, walked=0, retained=0, delta=0,
                    choices={"start": 1})
-    return dict(run=UUID(int=i, version=4).hex, schema=board.SCHEMA, policy=policy,
+    return dict(run=UUID(int=i, version=4).hex, schema=board.V2, policy=policy,
                 coverage=dict(attested=True, opening=True, early_trades=1, late_trades=1),
                 profit=profit, followed=True, contexts={"buy": stats, "opening": opening})
 
@@ -165,6 +165,16 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(result["hits"], 1)
         self.assertEqual(result["arms"][BASE]["runs"], 39)
 
+    def test_sparse_split_does_not_override_failed_hit_rate_guard(self):
+        rows = cohort()
+        rows[0]["profit"] = TARGET
+        for r in rows[40::2]:
+            r["contexts"]["buy"].update(triggers=0, retained=0)
+        snapshot = board.aggregate(rows)
+        with patch("iterloop.board.secrets.randbelow", return_value=1) as draw:
+            self.assertEqual(board.assign(snapshot), BASE)
+            draw.assert_called_once_with(5)
+
     def test_no_extra_fields_untrusted_sources_or_invalid_counts(self):
         for changes in ({"schema": "guest"}, {"schema": "simulation"}, {"schema": "hidden"},
                         {"schema": "incomplete"}, {"name": "extra"}, {"run": "../"},
@@ -177,6 +187,170 @@ class LearningTests(unittest.TestCase):
             board.aggregate([bad])
         with self.assertRaises(ValueError):
             board.parse('{"profit":0,"profit":100}')
+
+
+EVENT = dict(day=100, kind="auction", cash=50000, stock=2, profit=0,
+             feasible=["auction", "hold"])
+HELD = dict(action="review", choice="hold", outcome="verified", cash=50000, stock=2, profit=0)
+RULE = dict(policy=BASE, kind="auction", choice="hold")
+
+
+def event_row(i, choice, profit, arm=None, exposed=True):
+    record = row(i, profit=profit)
+    record["contexts"]["auction"] = dict(record["contexts"]["opening"], choices={choice: 1})
+    if arm:
+        record.update(schema=board.SCHEMA,
+                      experiment=dict(rule=RULE.copy(), arm=arm, exposures=int(exposed),
+                                      matches=int(exposed and choice == "hold")))
+    return record
+
+
+def seed():
+    return [event_row(i, "hold" if i < 5 else "auction", 5000 if i < 5 else 0)
+            for i in range(10)]
+
+
+def prospective():
+    return ([event_row(i, "auction", 0, "control") for i in range(10, 50)]
+            + [event_row(i, "hold", 10000, "candidate") for i in range(50, 90)])
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_seed_is_association_not_a_trial_and_counts_once_per_run(self):
+        rows = seed()
+        candidate, = board.aggregate(rows)["candidates"]
+        self.assertEqual(candidate["rule"], RULE)
+        self.assertEqual(candidate["status"], "collect")
+        self.assertEqual(candidate["arms"]["candidate"]["runs"], 0)
+        self.assertEqual(board.aggregate(rows + rows[::-1]), board.aggregate(rows))
+        for invalid in ("partial", "deviation", "mixed", "jackpot", "different_parent"):
+            rows = seed()
+            if invalid == "partial":
+                rows[0]["coverage"]["attested"] = False
+            elif invalid == "deviation":
+                rows[0]["followed"] = False
+            elif invalid == "mixed":
+                rows[0]["contexts"]["auction"].update(seen=101, choices={"hold": 100, "auction": 1})
+            elif invalid == "jackpot":
+                for r in rows:
+                    r["profit"] = 0
+                rows[0]["profit"] = TARGET
+            else:
+                rows[0]["policy"] = TRIAL
+                rows[0]["contexts"]["buy"]["retained"] = 1
+            self.assertEqual(board.aggregate(rows)["candidates"], [], invalid)
+
+    def test_trial_isolation_promotion_and_rollback(self):
+        rows = seed() + prospective()
+        snap = board.aggregate(rows)
+        self.assertEqual(snap, board.aggregate(rows[::-1]))
+        self.assertEqual(snap["experiment_runs"], 80)
+        self.assertEqual(snap["arms"], board.aggregate(seed())["arms"])
+        self.assertEqual(snap["by_kind"], board.aggregate(seed())["by_kind"])
+        self.assertEqual(snap["candidates"][0]["status"], "promoted")
+        self.assertFalse(board.aggregate(prospective())["candidates"])
+        rows.extend(event_row(i, "hold", -30000, "candidate") for i in range(90, 110))
+        failed = board.aggregate(rows)
+        self.assertEqual(failed["candidates"][0]["status"], "rejected")
+        self.assertIsNone(board.assign_experiment(failed, BASE))
+
+    def test_promotion_requires_exposure_contrast_and_both_splits(self):
+        for cause in ("rare", "same", "partial", "deviation", "jackpot", "one_split", "target"):
+            rows = seed() + prospective()
+            if cause == "same":
+                rows[10:50] = [event_row(i, "hold", 0, "control") for i in range(10, 50)]
+            elif cause == "target":
+                rows[10]["profit"] = TARGET
+            for i in range(50, 90):
+                if cause == "rare" and i >= 60:
+                    rows[i]["experiment"].update(exposures=0, matches=0)
+                elif cause == "partial":
+                    rows[i]["coverage"]["attested"] = False
+                elif cause == "deviation":
+                    rows[i]["followed"] = False
+                elif cause == "jackpot":
+                    rows[i]["profit"] = TARGET if i == 50 else 0
+                elif cause == "one_split" and i % 2:
+                    rows[i]["profit"] = 0
+            self.assertNotEqual(board.aggregate(rows)["candidates"][0]["status"], "promoted", cause)
+
+    def test_trial_rejection_waits_for_both_splits_even_with_no_gain(self):
+        rows = seed() + prospective()
+        for i in range(50, 90):
+            rows[i]["profit"] = 0
+            if i % 2:
+                rows[i]["experiment"].update(exposures=0, matches=0)
+        snapshot = board.aggregate(rows)
+        self.assertEqual(snapshot["candidates"][0]["status"], "collect")
+        with patch("iterloop.board.secrets.randbelow", return_value=1):
+            self.assertEqual(board.assign_experiment(snapshot, BASE), dict(rule=RULE, arm="candidate"))
+        rows.extend(event_row(i, "hold", 0, "candidate") for i in range(91, 101, 2))
+        self.assertEqual(board.aggregate(rows)["candidates"][0]["status"], "rejected")
+
+    def test_trial_schema_rejects_unknown_or_inconsistent_data(self):
+        for changes in (dict(rule=dict(RULE, kind="opening", choice="start")),
+                        dict(rule=dict(RULE, kind="other", choice="option_1")),
+                        dict(rule=dict(RULE, policy=TRIAL)), dict(rule=dict(RULE, choice="text")),
+                        dict(rule=dict(RULE, kind="buy", choice="accept")),
+                        dict(rule=dict(RULE, extra=True)), dict(arm="text"), dict(exposures=True),
+                        dict(exposures=2), dict(matches=0), dict(matches=2), dict(extra=False)):
+            record = event_row(1, "hold", 0, "candidate")
+            record["experiment"].update(changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                board.validate(record)
+        record = event_row(1, "auction", 0, "candidate")
+        with self.assertRaises(ValueError):
+            board.validate(record)
+
+    def test_feasible_alternatives_and_adherence(self):
+        snap = dict(board.aggregate([]), assignment=dict(rule=RULE, arm="candidate"))
+        for feasible in ([], ["hold", "hold"], ["text"], "hold"):
+            with self.assertRaises(ValueError):
+                recommend(dict(EVENT, feasible=feasible), BASE, snap)
+        for feasible in (["hold"], ["auction"]):
+            state = dict(EVENT, feasible=feasible)
+            choice = recommend(state, BASE, snap)
+            self.assertNotIn("suggested_choice", choice)
+            self.assertIn("hold", choice["choice_codes"])
+            self.assertEqual(verify(state, choice, HELD)["followed"], feasible == ["hold"])
+        plain = EVENT.copy()
+        del plain["feasible"]
+        self.assertNotIn("suggested_choice", recommend(plain, BASE, snap))
+        advice = recommend(EVENT, BASE, snap)
+        self.assertEqual(advice["suggested_choice"], "hold")
+        self.assertFalse(verify(EVENT, advice, dict(HELD, choice="auction"))["followed"])
+        snap["assignment"]["arm"] = "control"
+        self.assertNotIn("suggested_choice", recommend(EVENT, BASE, snap))
+
+    def test_side_specific_negotiation_preserves_trade_guards(self):
+        history = []
+        for side in ("buy", "sell"):
+            for policy in (BASE, TRIAL):
+                for _ in range(5):
+                    gain = (policy == TRIAL) == (side == "buy")
+                    record = row(len(history), policy, 9000 if gain else 0)
+                    record["contexts"][side] = record["contexts"].pop("buy")
+                    history.append(record)
+        snap = board.aggregate(history)
+        buy, sell = [c["rule"] for c in snap["candidates"]]
+        self.assertEqual(buy, dict(policy=BASE, kind="buy", choice="haggle"))
+        self.assertEqual(sell, dict(policy=TRIAL, kind="sell", choice="accept"))
+        for change in (buy, sell):
+            parent = change["policy"]
+            snap["assignment"] = dict(rule=change, arm="candidate")
+            self.assertEqual(recommend(OFFER, parent, snap)["action"], "haggle")
+            self.assertEqual(recommend(dict(OFFER, quote=10500, kind="sell"), parent, snap)["action"],
+                             "accept")
+            self.assertEqual(recommend(dict(OFFER, cash=1), parent, snap)["action"], "pass")
+            self.assertEqual(recommend(dict(OFFER, quote=8000), parent, snap)["action"], "accept")
+            self.assertEqual(recommend(dict(OFFER, actions=["accept", "pass"]), parent, snap)["action"],
+                             "accept")
+            decision = recommend(OFFER, parent, snap)
+            result = dict(BOUGHT, action="haggle", outcome="improved")
+            entry = dict(before=OFFER, advice=decision, after=result, effect=verify(OFFER, decision, result))
+            summary = board.summarize(row(0)["run"], parent, 0, [entry], assignment=snap["assignment"])
+            self.assertEqual(summary["experiment"]["exposures"], int(change == buy))
+            self.assertEqual(summary["experiment"]["matches"], int(change == buy))
 
 
 class JournalTests(unittest.TestCase):
@@ -199,11 +373,59 @@ class JournalTests(unittest.TestCase):
             return json.loads(proc.stdout)
 
     def test_demo_and_missing_attestation_cannot_start_or_write(self):
-        self.assertEqual(self.cli("demo")["later_action"], "haggle")
+        demo = self.cli("demo")
+        self.assertEqual(demo["later_action"], "haggle")
+        self.assertEqual(demo["discovery"]["candidate_advice"]["suggested_choice"], "hold")
         self.cli("start", fail=True)
         self.cli("finish", "unknown", fail=True)
         self.assertEqual(list(self.home.iterdir()), [self.shared])
         self.assertFalse(list(self.shared.iterdir()))
+
+    def test_assignment_pinned_across_restart_and_board_changes(self):
+        for record in seed():
+            board.publish(self.shared, record)
+        with journal.journal(self.home) as db, patch("iterloop.board.secrets.randbelow", return_value=1):
+            run = journal.start(db, self.shared)
+            assignment = dict(rule=RULE, arm="candidate")
+            self.assertEqual(run["board"]["assignment"], assignment)
+        for i in range(20, 30):
+            board.publish(self.shared, event_row(i, "auction", TARGET))
+        self.assertNotEqual(self.cli("board")["candidates"][0]["rule"], RULE)
+        token = self.cli("advise", data=EVENT)["pending"]
+        self.assertEqual(self.cli("status")["last"]["advice"]["suggested_choice"], "hold")
+        self.cli("confirm", token, data=HELD)
+        self.cli("finish", run["run"], "--closed-ranked", data=CLOSE)
+        record = next(r for r in board.read_board(self.shared) if r["run"] == run["run"])
+        self.assertEqual(record["experiment"], dict(assignment, exposures=1, matches=1))
+        self.assertEqual(self.cli("board")["experiment_runs"], 0)
+
+    def test_old_v2_journal_keeps_wire_format(self):
+        with journal.journal(self.home) as db:
+            run = journal.start(db, self.shared)
+            snap = dict(run["board"], schema=board.V2)
+            del snap["assignment"], snap["candidates"], snap["experiment_runs"]
+            db.execute("UPDATE runs SET snapshot=?", (board.encode(snap),))
+            step = journal.advise(db, EVENT)
+            journal.confirm(db, step["pending"], HELD)
+            journal.finish(db, self.shared, run["run"], CLOSE)
+        record, = board.read_board(self.shared)
+        self.assertEqual(record["schema"], board.V2)
+        self.assertNotIn("experiment", record)
+
+    def test_unlisted_event_choice_can_close_as_deviation(self):
+        with journal.journal(self.home) as db:
+            run = journal.start(db, self.shared)
+            for state, result in (
+                (dict(day=1, kind="opening", cash=50000, stock=2, profit=0), dict(HELD, choice="start")),
+                (dict(EVENT, feasible=["auction"]), HELD),
+                (dict(OFFER, day=630, actions=["accept", "pass"]), BOUGHT),
+                (dict(OFFER, day=631, actions=["accept", "pass"]), BOUGHT),
+            ):
+                step = journal.advise(db, state)
+                journal.confirm(db, step["pending"], result)
+            closed = journal.finish(db, self.shared, run["run"], CLOSE, all_decisions=True)
+            self.assertEqual(closed["evidence"], "deviation")
+            self.assertEqual(closed["contexts"]["auction"]["choices"], {"hold": 1})
 
     def test_persistent_cli_roundtrip_and_recovery(self):
         run = self.cli("start", "--authorized-ranked")["run"]
