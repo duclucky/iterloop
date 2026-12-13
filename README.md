@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v3, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v4, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -94,13 +94,47 @@ retry, refresh, choose another action or assume the click failed.
 **Declines also need proof.** Unchanged cash and stock are consistent with
 both a refusal and a click that never registered. Require visible history
 matching this exact refusal or explicit on-screen feedback confirming it.
-An offer disappearing is not enough. Without proof, leave pending and stop;
-never decline twice. With proof, verify the displayed totals. Record a
+An offer disappearing is not enough. Without proof, never confirm or
+decline twice. Leave pending and stop unless the narrow gap rule below
+applies. With proof, verify the displayed totals. Record a
 trade refusal as `pass/passed` and a menu refusal as `review/verified` with
 the actual choice code.
 
 See `synthetic_only.uncertain_purchase` and `synthetic_only.uncertain_decline`
 in `python3 -m iterloop instructions` for separate recovery paths.
+
+### A new decision is visible, but the last choice is unverified
+
+Only a marked **free fair skip** (`booth/decline`) or **free auction Keep**
+(`auction/hold`) can use this path. Require one input, no contradictory
+evidence, a clearly ended menu and a distinct new decision of another
+recognized kind in the same run. A day change, refresh, missing log or
+unchanged balances alone are not evidence of advancement. If still on
+the same screen or uncertain, stop with the original token pending.
+
+Use `python3 -m iterloop advance TOKEN` with the old pending token. Send
+the two true attestations, the number of separately observed free cards
+delivered, and the full new observation on stdin. Synthetic example after
+a free fair skip with no delivery:
+
+```json
+{"new_event":true,"no_cost":true,"delivered":0,
+ "next":{"kind":"auction","day":80,"cash":42000,"stock":5,"profit":600,
+         "feasible":["auction","hold"]}}
+```
+
+Cash must match. Stock must also match unless a separate, visible, free
+delivery on a later day accounts for the entire increase. Use its exact
+count, not a guess from the difference. See `synthetic_only.advanced_free_event`
+for an example. Do not enter a delivery as the previous decision's result.
+
+Success records a private gap and returns advice with a **new** pending
+token for the new decision. Do not request advice twice. Only mark and
+act on the new decision after rechecking it. If interrupted check `status`;
+never replay an action. `unverified_steps` lists gaps, not outstanding
+actions. They contribute no choice, profit delta, exposure or match.
+Finish a verified ledger without `--all-decisions`; the run is always
+partial and excluded from policy learning, even if the flag is supplied.
 
 ## Which evidence counts
 

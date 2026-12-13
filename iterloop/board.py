@@ -167,6 +167,9 @@ def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA, as
     trial = dict(assignment, exposures=0, matches=0) if assignment else None
     coverage = dict(attested=attested, opening=False, early_trades=0, late_trades=0)
     for index, entry in enumerate(entries):
+        if "gap" in entry:
+            coverage["attested"] = False
+            continue
         kind = entry["before"]["kind"]
         day = entry["before"]["day"]
         if index == 0:

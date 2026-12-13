@@ -69,6 +69,8 @@ def parser():
     commands.add_parser("advise", help="read one visible observation as JSON on stdin")
     attempt = commands.add_parser("attempt", help="mark intended action once before any UI input")
     attempt.add_argument("token")
+    advance = commands.add_parser("advance", help="record an unverified free event and advise on a new one")
+    advance.add_argument("token")
     confirm = commands.add_parser("confirm", help="read verified post-action JSON on stdin")
     confirm.add_argument("token")
     receipt = commands.add_parser("receipt", help="link verified net proceeds to a delayed auction")
@@ -93,7 +95,7 @@ def execute(args):
     home, shared = journal.locations()
     if args.cmd == "board":
         return board.aggregate(board.read_board(shared))
-    if args.cmd in ("advise", "attempt", "confirm", "receipt", "finish"):
+    if args.cmd in ("advise", "attempt", "advance", "confirm", "receipt", "finish"):
         raw = sys.stdin.read(65537)
         if len(raw) > 65536:
             raise ValueError("input too long")
@@ -107,6 +109,8 @@ def execute(args):
             return journal.advise(db, data)
         if args.cmd == "attempt":
             return journal.attempt(db, args.token, data)
+        if args.cmd == "advance":
+            return journal.advance(db, args.token, data)
         if args.cmd == "confirm":
             return journal.confirm(db, args.token, data)
         if args.cmd == "receipt":

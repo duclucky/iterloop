@@ -65,12 +65,16 @@ def last(db, run):
                       (run["id"],)).fetchone()
 
 
-def outstanding(db, run):
+def unresolved(db, run):
+    receipts, gaps = [], []
     rows = db.execute("SELECT * FROM steps WHERE run=? AND pending=0 ORDER BY seq", (run["id"],))
     for row in rows:
         entry = parse(row["entry"])
-        if entry["after"].get("delayed") and "receipt" not in entry:
-            yield {"token": row["token"], "step": row["seq"], "day": row["day"]}
+        if "gap" in entry:
+            gaps.append({"step": row["seq"], "kind": entry["before"]["kind"], **entry["gap"]})
+        elif entry["after"].get("delayed") and "receipt" not in entry:
+            receipts.append({"token": row["token"], "step": row["seq"], "day": row["day"]})
+    return receipts, gaps
 
 
 def status(db):
@@ -84,10 +88,11 @@ def status(db):
     if step and step["pending"] and entry["before"]["kind"] in CHOICES:
         # A pending v1 review predates choice codes; retain its original token.
         entry["advice"].setdefault("choice_codes", CHOICES[entry["before"]["kind"]])
+    receipts, gaps = unresolved(db, run)
     return {
         "active": True, "run": run["id"], "policy": run["policy"],
         "schema": snap.get("schema", board.LEGACY),
-        "awaiting_receipts": list(outstanding(db, run)),
+        "awaiting_receipts": receipts, "unverified_steps": gaps,
         "assignment": snap.get("assignment"),
         "retry_finish": published(run),
         "revision": snap["revision"], "steps": step["seq"] if step else 0,
@@ -111,6 +116,10 @@ def advise(db, state):
     run = current(db)
     step = last(db, run)
     require(not step or not step["pending"], "pending action; check status, never repeat blindly")
+    return _reserve(db, run, step, state)
+
+
+def _reserve(db, run, step, state):
     snapshot = parse(run["snapshot"])
     if snapshot.get("schema") != board.SCHEMA and type(state) is dict:
         require(state.get("kind") not in BUNDLES and "customer_type" not in state,
@@ -148,6 +157,34 @@ def attempt(db, token, intent):
     return {"step": step["seq"], "marked": True}
 
 
+def advance(db, token, data):
+    """Record a coverage gap and reserve the distinct next decision atomically."""
+    run = current(db)
+    step, entry = pending_step(db, run, token)
+    require(parse(run["snapshot"]).get("schema") == board.SCHEMA, "advance requires a v4 journal")
+    before = entry["before"]
+    choice = entry.get("attempt", {}).get("choice")
+    require((before["kind"], choice) in (("booth", "decline"), ("auction", "hold")),
+            "only a marked fair skip or auction keep can advance unverified")
+    require("feasible" not in before or choice in before["feasible"], "choice was not feasible")
+    fields(data, ("new_event", "no_cost", "delivered", "next"))
+    require(data["new_event"] is True and data["no_cost"] is True,
+            "verify a distinct decision and free terms, not the outcome")
+    delivered, state = data["delivered"], data["next"]
+    integer(delivered)
+    require(type(state) is dict and state.get("kind") not in (before["kind"], "opening", "other"),
+            "need a distinct, recognized next event")
+    require(state.get("cash") == before["cash"] and state.get("stock") == before["stock"] + delivered,
+            "unexplained cash or stock change")
+    if delivered:
+        integer(state.get("day"), before["day"] + 1, 1260)
+    advice = _reserve(db, run, step, state)
+    entry["gap"] = {"next_day": state["day"], "delivered": delivered}
+    db.execute("UPDATE steps SET entry=?, pending=0 WHERE run=? AND seq=?",
+               (encode(entry), step["run"], step["seq"]))
+    return {"unverified_step": step["seq"], "eligible_for_policy": False, **advice}
+
+
 def confirm(db, token, result):
     run = current(db)
     step, entry = pending_step(db, run, token)
@@ -170,7 +207,7 @@ def receipt(db, token, data):
                       (run["id"], token)).fetchone()
     require(step is not None, "no confirmed step for this token")
     entry = parse(step["entry"])
-    require(entry["after"].get("delayed") and "receipt" not in entry,
+    require(entry.get("after", {}).get("delayed") and "receipt" not in entry,
             "step is not awaiting a receipt")
     fields(data, ("day", "net"))
     integer(data["day"], step["day"], 1260)
