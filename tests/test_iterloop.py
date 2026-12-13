@@ -22,8 +22,11 @@ CLOSE = dict(profit=TARGET, sold=TARGET + 350, held=-150, other=-200)
 def row(i, policy=BASE, profit=0, exposed=True):
     stats = dict(seen=2, triggers=int(exposed), improved=0, walked=0, delta=-5,
                  retained=int(exposed and policy == TRIAL))
+    opening = dict(seen=1, triggers=0, improved=0, walked=0, retained=0, delta=0,
+                   choices={"start": 1})
     return dict(run=UUID(int=i, version=4).hex, schema=board.SCHEMA, policy=policy,
-                profit=profit, followed=True, contexts={"buy": stats})
+                coverage=dict(attested=True, opening=True, early_trades=1, late_trades=1),
+                profit=profit, followed=True, contexts={"buy": stats, "opening": opening})
 
 
 def cohort():
@@ -76,9 +79,47 @@ class PolicyTests(unittest.TestCase):
         choice = recommend(state, TRIAL, board.aggregate([]))
         self.assertEqual(choice["action"], "review")
         self.assertFalse(choice["trigger"])
+        self.assertIn("hold", choice["choice_codes"])
+        result = dict(action="review", outcome="verified", stock=3, cash=20000, profit=120)
+        for extra in ({}, {"choice": "small"}, {"choice": "free text"},
+                      {"choice": "hold", "note": "text"}):
+            with self.assertRaises(ValueError):
+                verify(state, choice, {**result, **extra})
+        self.assertTrue(verify(state, choice, dict(result, choice="hold"))["followed"])
+        with self.assertRaises(ValueError):
+            verify(OFFER, recommend(OFFER, BASE, board.aggregate([])), dict(BOUGHT, choice="hold"))
 
 
 class LearningTests(unittest.TestCase):
+    def test_partial_and_legacy_scores_never_enter_policy_or_context(self):
+        legacy = row(1, profit=TARGET)
+        legacy["schema"] = board.LEGACY
+        del legacy["coverage"], legacy["contexts"]["opening"]
+        rows = [legacy]
+        for i, changes in enumerate((dict(opening=False), dict(attested=False),
+                                     dict(early_trades=2, late_trades=0),
+                                     dict(early_trades=0, late_trades=2)), 2):
+            partial = row(i, TRIAL, TARGET)
+            partial["coverage"].update(changes)
+            rows.append(partial)
+        result = board.aggregate(rows)
+        self.assertEqual(result["evidence"], dict(partial=4, legacy=1, eligible=0, deviation=0))
+        self.assertEqual(result["hits"], 5)
+        self.assertEqual(result["arms"], board.aggregate([])["arms"])
+        self.assertEqual(result["by_kind"], board.aggregate([])["by_kind"])
+
+    def test_reject_inconsistent_counts_and_unbounded_labels(self):
+        for field, value in (("attested", 1), ("opening", "yes"), ("late_trades", 2)):
+            bad = row(1)
+            bad["coverage"][field] = value
+            with self.assertRaises(ValueError):
+                board.aggregate([bad])
+        for choices in ({"hold": 1}, {"start": 2}, {"start": True}, {"text": 1}, {}):
+            bad = row(2)
+            bad["contexts"]["opening"]["choices"] = choices
+            with self.assertRaises(ValueError):
+                board.aggregate([bad])
+
     def test_cold_start_and_rare_trigger(self):
         self.assertEqual(board.aggregate([])["champion"], BASE)
         rows = cohort()[:40] + [row(i, TRIAL, TARGET, False) for i in range(40, 80)]
@@ -167,7 +208,7 @@ class JournalTests(unittest.TestCase):
     def test_persistent_cli_roundtrip_and_recovery(self):
         run = self.cli("start", "--authorized-ranked")["run"]
         self.cli("start", "--authorized-ranked", fail=True)
-        state = {**OFFER, "actions": ["accept", "pass"]}
+        state = {**OFFER, "day": 105, "actions": ["accept", "pass"]}
         step = self.cli("advise", data=state)
         self.cli("advise", data=state, fail=True)
         self.cli("finish", run, "--closed-ranked", data=CLOSE, fail=True)
@@ -179,14 +220,40 @@ class JournalTests(unittest.TestCase):
         self.cli("advise", data={**state, "day": 2}, fail=True)
         self.cli("finish", run, "--closed-ranked", data={**CLOSE, "sold": 0}, fail=True)
         self.assertEqual(self.cli("board")["completed"], 0)
-        closed = self.cli("finish", run, "--closed-ranked", data=CLOSE)
+        closed = self.cli("finish", run, "--closed-ranked", "--all-decisions", data=CLOSE)
         self.assertTrue(closed["hit"])
+        self.assertFalse(closed["eligible_for_policy"])
+        self.assertEqual(closed["evidence"], "partial")
+        self.assertEqual(self.cli("board")["evidence"]["partial"], 1)
         self.cli("finish", run, "--closed-ranked", data=CLOSE, fail=True)
         self.assertEqual(self.cli("board")["completed"], 1)
         self.assertFalse(self.cli("status")["active"])
         summary = board.read_board(self.shared)[0]
         for field in ("cash", "stock", "day", "token", "actions", "reference", "quote"):
             self.assertNotIn(field, board.encode(summary))
+
+    def test_full_run_requires_attestation_and_stores_manual_choices(self):
+        for attested in (False, True):
+            run = self.cli("start", "--authorized-ranked")
+            for day, kind, choice in ((1, "opening", "start"), (105, "investor", "decline")):
+                state = dict(day=day, kind=kind, cash=50000, stock=2, profit=-12)
+                token = self.cli("advise", data=state)["pending"]
+                result = dict(action="review", outcome="verified", cash=50000, stock=2, profit=-12)
+                self.cli("confirm", token, data=result, fail=True)
+                self.cli("confirm", token, data=dict(result, choice=choice))
+                self.assertEqual(self.cli("status")["last"]["after"]["choice"], choice)
+            for day in (630, 631):
+                state = dict(OFFER, day=day, actions=["accept", "pass"])
+                token = self.cli("advise", data=state)["pending"]
+                self.cli("confirm", token, data=BOUGHT)
+            flags = ["--all-decisions"] if attested else []
+            result = self.cli("finish", run["run"], "--closed-ranked", *flags, data=CLOSE)
+            self.assertEqual(result["eligible_for_policy"], attested)
+            self.assertEqual(result["contexts"]["investor"]["choices"], {"decline": 1})
+        snapshot = self.cli("board")
+        self.assertEqual(snapshot["evidence"]["eligible"], 1)
+        self.assertEqual(snapshot["by_kind"]["investor"][run["policy"]]["choices"],
+                         {"decline": 1})
 
     def test_new_agent_sees_updates_but_active_snapshot_is_pinned(self):
         with journal.journal(self.home) as db:
@@ -201,6 +268,21 @@ class JournalTests(unittest.TestCase):
             journal.start(db, self.shared)
             self.assertEqual(journal.advise(db, OFFER)["context"][BASE]["seen"], 2)
         self.assertEqual(len(board.read_board(self.shared)), 1)
+
+    def test_in_progress_v1_journal_is_not_reclassified_on_upgrade(self):
+        with journal.journal(self.home) as db:
+            started = journal.start(db, self.shared)
+            snapshot = started["board"]
+            del snapshot["schema"], snapshot["evidence"]
+            db.execute("UPDATE runs SET snapshot=?", (board.encode(snapshot),))
+            before = dict(day=105, kind="auction", cash=50000, stock=2, profit=-12)
+            step = journal.advise(db, before)
+            journal.confirm(db, step["pending"], dict(action="review", outcome="verified",
+                            choice="hold", cash=50000, stock=2, profit=-12))
+            result = journal.finish(db, self.shared, started["run"], CLOSE, all_decisions=True)
+            self.assertEqual(result["evidence"], "legacy")
+            self.assertFalse(result["eligible_for_policy"])
+        self.assertEqual(board.aggregate(board.read_board(self.shared))["evidence"]["legacy"], 1)
 
     def test_counter_outcomes_and_deviation(self):
         with journal.journal(self.home) as db, patch("iterloop.board.assign", return_value=TRIAL):

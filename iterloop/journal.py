@@ -116,7 +116,7 @@ def confirm(db, token, result):
     return effect
 
 
-def finish(db, shared, run_id, ledger):
+def finish(db, shared, run_id, ledger, *, all_decisions=False):
     run = current(db, closing_run=True)
     require(run["id"] == run_id, "wrong run")
     require(str(shared) == run["board_path"], "restore original board directory before closing")
@@ -128,14 +128,19 @@ def finish(db, shared, run_id, ledger):
     total = ledger["sold"] + ledger["held"] + ledger["other"]
     require(abs(total - ledger["profit"]) <= 1, "recheck closing ledger; do not deduct fees twice")
     entries = db.execute("SELECT entry FROM steps WHERE run=? ORDER BY seq", (run_id,))
+    # Existing journals must retry publication with the original wire format.
+    schema = parse(run["snapshot"]).get("schema", board.LEGACY)
     row = board.summarize(run_id, run["policy"], ledger["profit"],
-                          (parse(entry[0]) for entry in entries))
+                          (parse(entry[0]) for entry in entries),
+                          attested=all_decisions, schema=schema)
     # The local transaction may be retried after a crash; publication is immutable.
     board.publish(shared, row)
     db.execute("UPDATE runs SET state='closed', summary=? WHERE id=?",
                (encode(row), run_id))
     return {"run": run_id, "profit": ledger["profit"], "hit": ledger["profit"] >= TARGET,
-            "eligible_for_policy": row["followed"], "contexts": row["contexts"]}
+            "eligible_for_policy": board.evidence(row) == "eligible",
+            "evidence": board.evidence(row), "coverage": row.get("coverage"),
+            "contexts": row["contexts"]}
 
 
 def exclude(db, run_id):

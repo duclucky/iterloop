@@ -19,6 +19,19 @@ REVIEW = {
     "authentication": "Budget the fee even on failure, plus purchase cost on success.",
     "other": "Pause and verify the rule, costs and enabled options before proceeding.",
 }
+OPTIONS = tuple(f"option_{i}" for i in range(1, 9))
+CHOICES = {
+    "opening": ("start",) + OPTIONS,
+    "delivery": ("accept", "decline"),
+    "auction": ("auction", "hold"),
+    "tip": ("buy", "pass"),
+    "investor": ("small", "big", "decline"),
+    "staff": ("buyers", "sellers", "decline"),
+    "booth": ("large", "small", "decline"),
+    "loan": ("lend", "decline"),
+    "authentication": ("verify", "buy_unchecked", "pass"),
+    "other": OPTIONS,
+}
 
 
 def require(condition, message):
@@ -65,7 +78,8 @@ def recommend(state, policy, snapshot):
     require(policy in POLICIES, "unknown policy")
     if state["kind"] in REVIEW:
         return {"action": "review", "reason": REVIEW[state["kind"]], "trigger": False,
-                "policy": policy, "context": snapshot["by_kind"][state["kind"]]}
+                "policy": policy, "context": snapshot["by_kind"][state["kind"]],
+                "choice_codes": CHOICES[state["kind"]]}
     kind, price, mark = state["kind"], state["quote"], state["reference"]
     buying = kind in ("buy", "lot")
     edge = mark - price if buying else price - mark
@@ -97,7 +111,11 @@ def recommend(state, policy, snapshot):
 
 
 def verify(state, decision, result):
-    fields(result, ("action", "outcome", "cash", "stock", "profit"))
+    keys = ("action", "outcome", "cash", "stock", "profit")
+    manual = state["kind"] in REVIEW
+    fields(result, keys + ("choice",) if manual else keys)
+    if manual:
+        require(result["choice"] in CHOICES[state["kind"]], "invalid choice for this event")
     integer(result["cash"])
     integer(result["stock"])
     integer(result["profit"], -LIMIT)
