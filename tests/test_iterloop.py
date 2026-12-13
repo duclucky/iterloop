@@ -225,6 +225,16 @@ class JournalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             board.read_board(self.shared)
 
+    @unittest.skipUnless(os.name == "posix", "Unix group permissions")
+    def test_team_summaries_readable_by_inherited_group_only(self):
+        for i, (directory_mode, expected) in enumerate(((0o700, 0o600), (0o2770, 0o640))):
+            self.shared.chmod(directory_mode)
+            record = row(i)
+            board.publish(self.shared, record)
+            published = (self.shared / (record["run"] + ".json")).stat()
+            self.assertEqual(published.st_mode & 0o777, expected)
+            self.assertEqual(published.st_gid, self.shared.stat().st_gid)
+
     def test_interrupted_finish_cannot_change_board_or_continue(self):
         with journal.journal(self.home) as db:
             run = journal.start(db, self.shared)["run"]

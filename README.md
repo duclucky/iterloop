@@ -37,7 +37,10 @@ updates, model downloads, automatic code edits or automated clicks.
 - **Team:** set `ITERLOOP_HOME` to a different absolute private directory for each
   agent and `ITERLOOP_BOARD` to one dedicated private directory shared by all.
   Never point it at anyone's home or a repo. Use a local filesystem supporting
-  atomic hard links. Restrict permissions to trusted operators.
+  atomic hard links. Restrict permissions to trusted operators. For separate
+  Unix users, pre-create a board directory owned by their private team group
+  with mode `2770` (setgid). Published summaries there inherit that group and
+  mode `0640`; ordinary solo boards use `0600`. Keep journals user-private.
 - **Separate machines:** separate clones do *not* share experience by themselves.
   Sync only the board's finished `<random-id>.json` files through a trusted
   private channel between runs. Copy missing files only; identical names must

@@ -98,6 +98,12 @@ def publish(folder, row):
         try:
             tmp.write(encode(row).encode())
             tmp.flush()
+            directory = folder.stat()
+            # Only an explicit, private setgid team directory opts into group reads.
+            if os.name == "posix" and directory.st_mode & 0o2077 == 0o2070:
+                require(os.fstat(tmp.fileno()).st_gid == directory.st_gid,
+                        "board did not inherit the team group")
+                os.fchmod(tmp.fileno(), 0o640)
             os.fsync(tmp.fileno())
             tmp.close()
             try:
