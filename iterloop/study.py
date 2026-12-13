@@ -1,7 +1,9 @@
 """Local execution measurements. No board writes or policy selection."""
 
+from collections import Counter
+
 from . import board, journal
-from .policy import BASE, EXIT_TRIALS, RISK, RISK_TRIALS, TRIAL, require
+from .policy import BASE, BUYERS, BUYER_ARMS, BUYER_WINDOW, EXIT_TRIALS, RISK, RISK_TRIALS, TRIAL, require
 
 SAMPLE = 30
 STARTING_CENTS = 300_000
@@ -124,10 +126,91 @@ def capital_record(seq, entry):
                 cash_after=entry["after"]["cash"], displayed_profit_change=entry["effect"]["delta_profit"])
 
 
+def buyer_window(entries, day):
+    """Observed activity after the opportunity, not attributed to the hire."""
+    stats = dict(single_bids=0, sales=0, units=0, proceeds=0, sale_profit_change=0,
+                 unverified_steps=0)
+    for entry in entries:
+        before = entry["before"]
+        if before["day"] > day + BUYER_WINDOW:
+            break
+        if "gap" in entry or "attempt" not in entry:
+            stats["unverified_steps"] += 1
+            continue
+        kind, after = before["kind"], entry["after"]
+        if kind == "sell" and "counter_step" not in entry:
+            stats["single_bids"] += 1
+        if ((kind in ("sell", "group") and after["outcome"] == "settled")
+                or (kind == "full_set" and after["choice"] in ("all", "half"))):
+            stats["sales"] += 1
+            stats["units"] += before["stock"] - after["stock"]
+            stats["proceeds"] += entry["effect"]["delta_cash"]
+            stats["sale_profit_change"] += entry["effect"]["delta_profit"]
+    return stats
+
+
+def buyer_run(db, run):
+    rows = db.execute("SELECT entry FROM steps WHERE run=? ORDER BY seq", (run["id"],))
+    entries = [board.parse(row["entry"]) for row in rows]
+    staff = [(i, e) for i, e in enumerate(entries) if e["before"]["kind"] == "staff"]
+    failed = Counter(name for _, entry in staff
+                     for name, passed in entry["advice"]["traffic"]["checks"].items() if not passed)
+    record = dict(closing_profit=board.parse(run["summary"])["closing_ledger"]["profit"],
+                  staff_menus=len(staff), failed_checks=dict(failed), opportunity=None,
+                  gaps=sum("gap" in e for e in entries),
+                  unmarked=sum("attempt" not in e for e in entries),
+                  deviations=sum(not e["effect"]["followed"] for e in entries if "gap" not in e))
+    for i, entry in staff:
+        if not entry["advice"]["traffic"]["eligible"]:
+            continue
+        day = entry["before"]["day"]
+        verified = "gap" not in entry and "attempt" in entry
+        actual = entry["after"]["choice"] if verified else None
+        record["opportunity"] = dict(
+            step=i + 1, day=day, recommended=entry["advice"]["suggested_choice"], actual=actual,
+            fee_paid=-entry["effect"]["delta_cash"] if verified else None,
+            displayed_profit_change=entry["effect"]["delta_profit"] if verified else None,
+            window=buyer_window(entries[i + 1:], day))
+        break
+    return record
+
+
+def buyer_study(db):
+    arms = {arm: dict(assigned=0, excluded=0, outside_sample=0, runs=[]) for arm in BUYER_ARMS}
+    for run in db.execute("SELECT * FROM runs ORDER BY rowid"):
+        snap = board.parse(run["snapshot"])
+        if snap.get("risk_trial") != BUYERS or snap.get("schema") != board.SCHEMA:
+            continue
+        arm = arms[snap["buyer_arm"]]
+        arm["assigned"] += 1
+        if arm["assigned"] > SAMPLE:
+            arm["outside_sample"] += 1
+        elif run["state"] == "excluded":
+            arm["excluded"] += 1
+        else:
+            arm["runs"].append(buyer_run(db, run))
+    for arm in arms.values():
+        runs = arm["runs"]
+        offers = [r["opportunity"] for r in runs if r["opportunity"]]
+        arm.update(closed=len(runs), no_opportunity=len(runs) - len(offers),
+                   mean_closing_profit=sum(r["closing_profit"] for r in runs) / SAMPLE
+                   if len(runs) == SAMPLE else None,
+                   verified_hires=sum(o["actual"] == "buyers" for o in offers),
+                   verified_declines=sum(o["actual"] == "decline" for o in offers),
+                   unverified=sum(o["actual"] is None for o in offers))
+    status = ("incomplete" if any(a["excluded"] for a in arms.values()) else
+              "collect" if any(a["closed"] < SAMPLE for a in arms.values()) else "descriptive_only")
+    return dict(trial=BUYERS, status=status, sample_per_arm=SAMPLE, arms=arms,
+                window_days=BUYER_WINDOW, policy_credit=False,
+                warning="Partial-run diagnostics only. No efficacy estimate. Proceeds are not profit.")
+
+
 def evaluate(db, trial=RISK):
     require(trial in RISK_TRIALS, "unknown trial")
     require(not db.execute("SELECT 1 FROM runs WHERE state='active'").fetchone(),
             "inspect the study only between runs")
+    if trial == BUYERS:
+        return buyer_study(db)
     arms = {p: dict(counts(), assigned=0, no_offer=0, excluded=0, outside_sample=0)
             for p in (BASE, TRIAL)}
     observed = {"buy": {}, "sell": {}}
@@ -135,7 +218,7 @@ def evaluate(db, trial=RISK):
     capital = []
     for run in db.execute("SELECT * FROM runs ORDER BY rowid"):
         snap = board.parse(run["snapshot"])
-        if snap.get("schema") != board.SCHEMA:
+        if snap.get("schema") != board.SCHEMA or snap.get("risk_trial") == BUYERS:
             continue
         pilot = snap.get("risk_trial") == trial
         arm = arms[run["policy"]]

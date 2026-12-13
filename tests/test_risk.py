@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from iterloop import board, journal, study
 from iterloop.__main__ import execute, parser
-from iterloop.policy import BASE, RISK, RISK_V1, RISK_V2, RISK_V3, TRIAL, recommend
+from iterloop.policy import BASE, BUYERS, BUYER_ARMS, RISK, RISK_V1, RISK_V2, RISK_V3, TRIAL, recommend
 
 
 PROTOCOL = board.parse((Path(__file__).resolve().parents[1] / "iterloop/agent.json").read_bytes())
@@ -17,12 +17,49 @@ COUNTER = EXAMPLES["counter"]
 PAIR = EXAMPLES["unidentified_pair"]
 EXIT = EXAMPLES["exit"]
 LATE = EXAMPLES["late_lot"]
+STAFF = PROTOCOL["synthetic_only"]["buyer_trial"]
 LEDGER = dict(profit=1000, sold=750, held=250, other=0)
 
 
 class RiskTests(unittest.TestCase):
     def advice(self, state):
         return recommend(state, TRIAL, dict(board.aggregate([]), risk_trial=RISK))
+
+    def test_only_hire_an_explicit_first_safe_opportunity(self):
+        snap = dict(board.aggregate([]), risk_trial=BUYERS, buyer_arm="hire")
+        state = dict(STAFF["before"], day=1155, stock=6, cash=90000)
+        terms = state["traffic"]
+        self.assertEqual(recommend(state, BASE, snap)["suggested_choice"], "buyers")
+        self.assertEqual(recommend(state, BASE, snap, buyer_used=True)["suggested_choice"], "decline")
+        for changes in (dict(day=1156), dict(stock=5), dict(cash=89999), dict(feasible=["decline"]),
+                        dict(traffic=dict(terms, fee=9001)), dict(traffic=dict(terms, from_pct=60)),
+                        dict(traffic=dict(terms, to_pct=76)), dict(traffic=dict(terms, safe_game_fee=False))):
+            advice = recommend(dict(state, **changes), BASE, snap)
+            self.assertFalse(advice["traffic"]["eligible"])
+            self.assertEqual(advice["suggested_choice"], "decline")
+        for terms_bad in (None, {}, dict(terms, fee=90.0), dict(terms, safe_game_fee=1),
+                          dict(terms, to_pct=101), dict(terms, duration=105)):
+            with self.assertRaises(ValueError):
+                recommend(dict(state, traffic=terms_bad), BASE, snap)
+        with self.assertRaises(ValueError):
+            recommend(dict(state, feasible=["buyers"]), BASE, snap)
+        unpriced = {k: v for k, v in state.items() if k != "traffic"}
+        self.assertEqual(recommend(unpriced, BASE, snap)["suggested_choice"], "decline")
+        for version in (None, RISK):
+            old = dict(board.aggregate([]), risk_trial=version)
+            self.assertNotIn("suggested_choice", recommend(unpriced, BASE, old))
+            with self.assertRaises(ValueError):
+                recommend(state, BASE, old)
+
+    def test_buyer_arms_fix_non_staff_advice_to_direct_reserve_v4(self):
+        old = dict(board.aggregate([]), risk_trial=RISK)
+        for arm in BUYER_ARMS:
+            snap = dict(old, risk_trial=BUYERS, buyer_arm=arm)
+            for state in (COUNTER["before"], PAIR["before"], EXIT["before"], LATE["before"],
+                          EXAMPLES["authentication"], PROTOCOL["synthetic_only"]["set_menu"]["before"]):
+                self.assertEqual(recommend(state, BASE, snap), recommend(state, BASE, old))
+            with self.assertRaises(ValueError):
+                recommend(STAFF["before"], TRIAL, snap)
 
     def test_protocol_and_premium_bid(self):
         cmd = PROTOCOL["cli"]["commands"]["start"]
@@ -240,6 +277,118 @@ class StudyTests(unittest.TestCase):
     def direct(self, db):
         self.act(db, COUNTER["before"], {"action": "accept"},
                  dict(COUNTER["settlement"], cash=35400))
+
+    def start_buyer(self, db, arm):
+        with patch("iterloop.journal.secrets.choice", return_value=arm):
+            return journal.start(db, self.shared, buyer_trial=True)["run"]
+
+    def test_hire_once_across_restart_exact_fee_and_separate_window(self):
+        state, hire = STAFF["before"], STAFF["hire"]
+        with journal.journal(self.home) as db:
+            run = self.start_buyer(db, "hire")
+            self.act(db, dict(state, traffic=dict(state["traffic"], safe_game_fee=False)),
+                     STAFF["no_hire"]["intent"], STAFF["no_hire"]["result"])
+            token = journal.advise(db, state)["pending"]
+            with self.assertRaises(ValueError):
+                journal.attempt(db, token, dict(action="review", choice="sellers"))
+            journal.attempt(db, token, hire["intent"])
+            with self.assertRaises(ValueError):
+                journal.advance(db, token, dict(new_event=True, no_cost=True, delivered=0, next=EXIT["before"]))
+            for bad in (dict(cash=111001), dict(stock=7), dict(cash=120000)):
+                with self.assertRaises(ValueError):
+                    journal.confirm(db, token, dict(hire["result"], **bad))
+            journal.confirm(db, token, hire["result"])
+        with journal.journal(self.home) as db:
+            again = journal.advise(db, dict(state, day=89, cash=111000, profit=-3500))
+            self.assertEqual(again["suggested_choice"], "decline")
+            with self.assertRaises(ValueError):
+                journal.attempt(db, again["pending"], hire["intent"])
+            journal.attempt(db, again["pending"], STAFF["no_hire"]["intent"])
+            journal.confirm(db, again["pending"], dict(hire["result"], choice="decline"))
+            sale = dict(day=193, cash=111000, stock=8, profit=-3500, kind="sell",
+                        actions=["accept", "pass"], quote=10500, reference=10000)
+            sold = dict(action="accept", outcome="settled", cash=121500, stock=7, profit=-3220)
+            self.act(db, sale, dict(action="accept"), sold)
+            self.act(db, dict(sale, day=194, cash=121500, stock=7, profit=-3220),
+                     dict(action="accept"), dict(sold, cash=132000, stock=6, profit=-2940))
+            finish = journal.finish(db, self.shared, run, LEDGER, all_decisions=True)
+            self.assertEqual(finish["evidence"], "partial")
+            self.assertFalse(finish["eligible_for_policy"])
+            result = study.evaluate(db, BUYERS)
+            self.assertFalse(result["policy_credit"])
+            arm = result["arms"]["hire"]
+            self.assertEqual(arm["verified_hires"], 1)
+            row, = arm["runs"]
+            self.assertEqual(row["closing_profit"], 1000)
+            self.assertEqual(row["failed_checks"], {"terms": 1, "first": 1})
+            offer = row["opportunity"]
+            self.assertEqual(offer["step"], 2)
+            self.assertEqual((offer["fee_paid"], offer["displayed_profit_change"]), (9000, -5500))
+            self.assertEqual(offer["window"], dict(single_bids=1, sales=1, units=1, proceeds=10500,
+                                                  sale_profit_change=280, unverified_steps=0))
+            self.assertEqual(study.evaluate(db)["observed"]["sell"], {})
+            self.assertNotIn("buyer_arm", board.read_board(self.shared)[0])
+
+    def test_staff_gap_spends_opportunity_without_fabricating_a_control(self):
+        with journal.journal(self.home) as db:
+            for arm in BUYER_ARMS:
+                run = self.start_buyer(db, arm)
+                token = journal.advise(db, STAFF["before"])["pending"]
+                if arm == "no_hire":
+                    with self.assertRaises(ValueError):
+                        journal.attempt(db, token, STAFF["hire"]["intent"])
+                journal.attempt(db, token, STAFF["no_hire"]["intent"])
+                next_state = dict(day=89, kind="auction", stock=8, cash=120000, profit=2000)
+                data = dict(new_event=True, no_cost=True, delivered=0, next=next_state)
+                step = journal.advance(db, token, data)
+                journal.attempt(db, step["pending"], dict(action="review", choice="hold"))
+                later = journal.advance(db, step["pending"], dict(data, next=dict(STAFF["before"], day=90)))
+                self.assertEqual(later["suggested_choice"], "decline")
+                journal.attempt(db, later["pending"], STAFF["no_hire"]["intent"])
+                with self.assertRaises(ValueError):
+                    journal.confirm(db, later["pending"], dict(STAFF["no_hire"]["result"], cash=119999))
+                journal.confirm(db, later["pending"], STAFF["no_hire"]["result"])
+                journal.finish(db, self.shared, run, LEDGER)
+            for arm in study.evaluate(db, BUYERS)["arms"].values():
+                self.assertEqual((arm["unverified"], arm["verified_declines"]), (1, 0))
+                row, = arm["runs"]
+                self.assertEqual(row["gaps"], 2)
+                for key in ("actual", "fee_paid", "displayed_profit_change"):
+                    self.assertIsNone(row["opportunity"][key])
+
+    def test_verified_no_hire_and_unmarked_staff_are_distinct(self):
+        with journal.journal(self.home) as db:
+            for arm in BUYER_ARMS:
+                run = self.start_buyer(db, arm)
+                example = STAFF[arm]
+                token = journal.advise(db, STAFF["before"])["pending"]
+                if arm == "no_hire":
+                    journal.attempt(db, token, example["intent"])
+                journal.confirm(db, token, example["result"])
+                journal.finish(db, self.shared, run, LEDGER)
+            arms = study.evaluate(db, BUYERS)["arms"]
+            self.assertEqual(arms["hire"]["unverified"], 1)
+            self.assertEqual(arms["hire"]["verified_hires"], 0)
+            self.assertEqual(arms["no_hire"]["verified_declines"], 1)
+            self.assertEqual(arms["no_hire"]["runs"][0]["opportunity"]["fee_paid"], 0)
+
+    def test_buyer_slots_count_no_exposure_and_exclusions_without_replacement(self):
+        with journal.journal(self.home) as db, patch.object(study, "SAMPLE", 2):
+            journal.exclude(db, self.start_buyer(db, "hire"))
+            for arm in ("hire", "hire", "no_hire", "no_hire"):
+                run = self.start_buyer(db, arm)
+                self.direct(db)
+                journal.finish(db, self.shared, run, LEDGER)
+            run = self.start(db, BASE)
+            self.direct(db)
+            journal.finish(db, self.shared, run, LEDGER)
+            result = study.evaluate(db, BUYERS)
+            self.assertEqual(result["status"], "incomplete")
+            hire = result["arms"]["hire"]
+            self.assertIsNone(hire["mean_closing_profit"])
+            self.assertEqual((hire["excluded"], hire["outside_sample"], hire["no_opportunity"]), (1, 1, 1))
+            self.assertEqual(result["arms"]["no_hire"]["mean_closing_profit"], LEDGER["profit"])
+            self.assertEqual(study.evaluate(db)["arms"][BASE]["assigned"], 1)
 
     def test_exit_chain_separates_displayed_profit_proceeds_and_ledger(self):
         with journal.journal(self.home) as db:

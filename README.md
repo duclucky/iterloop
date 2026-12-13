@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v10, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v11, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -277,6 +277,69 @@ makes the run partial. Only counts (`delayed`, `received`) and total
 `net` are added to the auction summary. Receipts never change the original
 immediate delta or the ledger. Never add proceeds to the score yourself.
 
+## Optional buyer traffic trial
+
+**Question:** Does one bounded buyer-focused hire help turn inventory
+into higher **closing run profit** compared with no hire? Duration and
+effectiveness are unknown. A displayed change in Buyers is not evidence
+that more buyers will appear.
+
+For each explicitly authorized fresh ranked run, before opening, use
+`python3 -m iterloop start --authorized-ranked --buyer-trial`. Do **not**
+add `--risk-trial`. Keep the same release and private journal across runs.
+Check `status.risk_trial` = `buyers-v1` and `status.buyer_arm` = `hire`
+or `no_hire`. Assignment is an independent 50/50 draw per run, not
+alternation. Never redraw, switch versions or start again after a loss.
+Both arms inherit the reserve-v4 rules below with **direct-v1** thin buys,
+no separate bargaining trial and no discovery. Apply the same criteria to
+all non-staff choices.
+
+Record every staff menu. Synthetic observation in game cents:
+
+```json
+{"kind":"staff","day":88,"cash":120000,"stock":8,"profit":2000,
+ "feasible":["buyers","sellers","decline"],
+ "traffic":{"fee":9000,"from_pct":55,"to_pct":75,"safe_game_fee":true}}
+```
+
+Copy the actual buyer option's terms. Include the enabled free decline;
+if unclear, stop. Omit `traffic` if terms are missing. Set `safe_game_fee`
+true only for one confirmed in-game fee without extra obligations and
+with sufficient free cash after known commitments. **Never use real money.**
+
+1. Both arms check the same gates: enabled Buyers and free decline, exactly
+   $90 game cash for Buyers 55% → 75%, at least six cards, at least $900
+   cash (fee ≤10%), day ≤1155. These are experiment limits, not game rules.
+2. At the **first** eligible menu, only `hire` selects `buyers`. Otherwise
+   select `decline`, including all later staff offers. No sellers. Recheck
+   the UI and mark the intended choice before acting. A skipped eligible
+   menu consumes the opportunity even if the decline cannot be verified.
+3. Require explicit matching feedback, unchanged stock and the exact fee
+   debit for a hire; a debit alone is insufficient. A confirmed decline
+   requires explicit evidence and no movement. Only a marked free decline
+   can use [gap recovery](#recovering-a-pending-decision). Never replay.
+   See `synthetic_only.buyer_trial` in `instructions` for both paths.
+
+Finish with the actual ledger, without `--all-decisions`. Between runs,
+use `python3 -m iterloop study --trial buyers-v1`. Examine both cohorts
+by **original assignment**. The first 30 assigned slots per arm include
+no-opportunity runs and losses. Exclusions block a complete sample, not
+replacement slots. Each arm shows its mean closing profit only with all
+30 ledgers. Do not subtract fees again. No other trial enters these counts.
+
+`runs` separates closing profit from verified staffing fees, immediate
+displayed profit changes and subsequent activity. Null staffing outcomes
+are not declines. `failed_checks` counts all missed gates per menu (they
+can overlap); `first` fails after the opportunity has been used.
+The window starts **after** the eligible decision and
+ends on day +105 inclusive, regardless of actual hire. This horizon is
+not a duration estimate. Count initial single bids once, and marked,
+verified single/group/set sales only (no auction attribution). Proceeds
+are cash. `sale_profit_change` covers sale steps only, not the fee or a
+causal return. Inspect gaps, unmarked steps and deviations; missing data
+can be selective. All runs stay partial and descriptive: no policy credit,
+effectiveness verdict or automatic promotion.
+
 ## Optional risk trial and verified executions
 
 For an authorized **new** run explicitly testing the hypothesis, use
@@ -329,7 +392,7 @@ and stock. Never replay or infer links from adjacency. See
 New trials use `reserve-v4`. Finish active runs on their original client.
 Use `python3 -m iterloop study --trial reserve-v3` (or `reserve-v1`, `reserve-v2`)
 for earlier arms. Each version has its own fixed sample; do not pool them.
-`observed` describes thin offers across closed v4 runs, including partial
+`observed` describes thin offers across closed v4 runs except buyers-v1, including partial
 ones, by side, visible category and actual action. It does not recover
 missing historical links. The prospective `arms` use at most the **first**
 qualifying buy per trial run to avoid treating repeated choices as independent.
@@ -406,7 +469,7 @@ profit, cost basis or closing value to individual cards. No strategy credit.
 
 ### Unidentified wholesale pair
 
-In `reserve-v4`, if **Best two only** names no cards, use every
+In `reserve-v4` or `buyers-v1`, if **Best two only** names no cards, use every
 visible individual reference from the same lot. Confirm the pair consists
 of two of those cards. Include repeats, not identifiers. Supply the exact
 displayed price and count for each enabled purchase, even when the trial

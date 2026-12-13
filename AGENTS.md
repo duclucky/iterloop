@@ -76,6 +76,14 @@ unresolved receipt makes the record partial. See [examples](README.md#reading-th
 
 ## Learning between runs
 
+For the separate [buyer traffic experiment](README.md#optional-buyer-traffic-trial),
+start an authorized fresh run with `--buyer-trial` **instead** of
+`--risk-trial`. Check `buyers-v1` and the pinned `buyer_arm`. Follow
+`buyer_trial` in the English protocol: at most one explicit, bounded
+in-game buyer hire, never real money. Both arms use the reserve-v4
+rules below with direct thin buys. Do not redraw. Use `study --trial buyers-v1`
+between runs only. Neither sales receipts nor partial runs prove efficacy.
+
 For explicitly authorized **new** experiments only, see the
 [optional risk trial](README.md#optional-risk-trial-and-verified-executions).
 Append `--risk-trial` at start, never mid-run. Check `risk_trial` in
