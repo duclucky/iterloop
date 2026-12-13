@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from . import board
 from .board import encode, parse
-from .policy import CHOICES, LIMIT, TARGET, fields, integer, recommend, require, verify
+from .policy import BUNDLES, CHOICES, LIMIT, TARGET, fields, integer, recommend, require, verify
 
 
 def private_dir(path):
@@ -65,6 +65,14 @@ def last(db, run):
                       (run["id"],)).fetchone()
 
 
+def outstanding(db, run):
+    rows = db.execute("SELECT * FROM steps WHERE run=? AND pending=0 ORDER BY seq", (run["id"],))
+    for row in rows:
+        entry = parse(row["entry"])
+        if entry["after"].get("delayed") and "receipt" not in entry:
+            yield {"token": row["token"], "step": row["seq"], "day": row["day"]}
+
+
 def status(db):
     run = active(db)
     if not run:
@@ -78,6 +86,8 @@ def status(db):
         entry["advice"].setdefault("choice_codes", CHOICES[entry["before"]["kind"]])
     return {
         "active": True, "run": run["id"], "policy": run["policy"],
+        "schema": snap.get("schema", board.LEGACY),
+        "awaiting_receipts": list(outstanding(db, run)),
         "assignment": snap.get("assignment"),
         "retry_finish": published(run),
         "revision": snap["revision"], "steps": step["seq"] if step else 0,
@@ -101,7 +111,11 @@ def advise(db, state):
     run = current(db)
     step = last(db, run)
     require(not step or not step["pending"], "pending action; check status, never repeat blindly")
-    advice = recommend(state, run["policy"], parse(run["snapshot"]))
+    snapshot = parse(run["snapshot"])
+    if snapshot.get("schema") != board.SCHEMA and type(state) is dict:
+        require(state.get("kind") not in BUNDLES and "customer_type" not in state,
+                "finish the earlier journal using its original observation format")
+    advice = recommend(state, run["policy"], snapshot)
     require(not step or state["day"] >= step["day"], "day moved backwards")
     seq = step["seq"] + 1 if step else 1
     token = uuid4().hex
@@ -112,14 +126,35 @@ def advise(db, state):
 
 
 def confirm(db, token, result):
-    step = last(db, current(db))
+    run = current(db)
+    step = last(db, run)
     require(step and step["pending"] and step["token"] == token, "no matching pending step")
     entry = parse(step["entry"])
     effect = verify(entry["before"], entry["advice"], result)
+    if result.get("delayed"):
+        require(parse(run["snapshot"]).get("schema") == board.SCHEMA,
+                "delayed receipts require a new v4 journal")
     entry.update(after=result, effect=effect)
     db.execute("UPDATE steps SET entry=?, pending=0 WHERE run=? AND seq=?",
                (encode(entry), step["run"], step["seq"]))
-    return effect
+    return dict(effect, receipt_token=token) if result.get("delayed") else effect
+
+
+def receipt(db, token, data):
+    run = current(db)
+    step = db.execute("SELECT * FROM steps WHERE run=? AND token=? AND pending=0",
+                      (run["id"], token)).fetchone()
+    require(step is not None, "no confirmed step for this token")
+    entry = parse(step["entry"])
+    require(entry["after"].get("delayed") and "receipt" not in entry,
+            "step is not awaiting a receipt")
+    fields(data, ("day", "net"))
+    integer(data["day"], step["day"], 1260)
+    integer(data["net"])
+    entry["receipt"] = data
+    db.execute("UPDATE steps SET entry=? WHERE run=? AND seq=?",
+               (encode(entry), step["run"], step["seq"]))
+    return {"step": step["seq"], "received": True}
 
 
 def finish(db, shared, run_id, ledger, *, all_decisions=False):

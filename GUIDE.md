@@ -43,8 +43,10 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `reference` là giá sổ cho cùng lượng hàng. Chỉ liệt kê nút dùng được:
    `accept` (Buy it hoặc Sell), `haggle` (thương lượng), `pass` (bỏ qua hoặc giữ).
    Khi mua lô (`lot`) hoặc bán nhóm (`group`), dùng **tổng** hai phía, không dùng giá
-   một thẻ. Nhiều gói loại trừ nhau, thiếu giá hoặc không có nút bỏ qua: chuyển
-   sang kiểm tra thủ công, không chế dữ kiện.
+   một thẻ. Nhiều gói loại trừ nhau: dùng một sự kiện như hướng dẫn bên dưới.
+   Với `buy/sell`, có thể ghi `customer_type` là `student`, `collector`,
+   `old_collector`, `dealer` khi thấy rõ loại khách. Nếu không, dùng `unknown`;
+   không ghi hoặc suy từ tên. Số liệu mặc cả chỉ để tham khảo.
 3. Đọc `action`, `reason`, `edge_cents` và `context` của từng nhánh.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
@@ -86,6 +88,16 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
 
 ## Khi gặp sự kiện
 
+- `wholesale`: lấy cả lô = `lot`, hai thẻ tốt nhất = `best_two`, từ chối = `decline`.
+- `full_set`: bán hết bộ = `all`, bán phần được chỉ định = `half`, giữ = `keep`.
+  Chỉ thêm `offers` khi biết giá ròng, giá sổ và số thẻ chính xác của từng gói
+  khả thi. Không chia đôi theo suy đoán. Xem [ví dụ](README.md#reading-the-visible-choices-v4).
+- `auction`: ký gửi = `auction`, giữ = `hold`. Khi chờ thanh toán, thêm
+  `"delayed":true` vào kết quả xác nhận và giữ riêng `receipt_token`. Khi nhận
+  tiền, đối chiếu `status.awaiting_receipts`, gửi ngày và tiền ròng sau phí
+  (ví dụ `{"day":300,"net":7200}`) vào `python3 -m iterloop receipt RECEIPT_TOKEN`.
+  Không cộng tiền vào lãi lần nữa. Chưa đối chiếu đủ thì ván là `partial`.
+
 Gửi `advise` với 5 trường như
 `{"day":54,"cash":70500,"stock":4,"profit":490,"kind":"auction"}`.
 Trừ `opening` và `other`, có thể thêm `"feasible":["auction","hold"]` (ví dụ
@@ -93,7 +105,9 @@ Trừ `opening` và `other`, có thể thêm `"feasible":["auction","hold"]` (v�
 phí, tồn kho và thời hạn, dùng cùng tiêu chí cho cả hai nhánh. Nếu không
 chắc, bỏ trường này và tự kiểm tra. Không suy ra lựa chọn từ ví dụ.
 
-`review` **không** phải tên nút. Chỉ khi có ít nhất hai lựa chọn khả thi gồm
+`review` **không** phải tên nút. Với hai loại gói trên, mọi nhánh đều so sánh
+chênh lệch theo tổng giá khi có đủ `offers`; nếu hòa ở mức dương thì tự xét.
+Với các sự kiện khác, chỉ khi có ít nhất hai lựa chọn khả thi gồm
 phương án đang thử, nhánh thử mới đưa `suggested_choice`. Vẫn phải kiểm tra
 trên màn hình trước khi chọn. Không có gợi ý thì tự so sánh như bình thường.
 Nếu chọn khác gợi ý hoặc ngoài danh sách `feasible` đã nhập, ván không được
@@ -122,7 +136,8 @@ lợi nhuận tương lai cho bước này.
 | loan | Xác suất trả × tiền thu có vượt tiền cho vay và chi phí giữ vốn? |
 | other | Đọc lại luật; không rõ thì dừng. |
 
-Mã cho `feasible`: delivery: `accept/decline`; auction: `auction/hold`;
+Mã cho `feasible`: wholesale: `lot/best_two/decline`; full_set: `all/half/keep`;
+delivery: `accept/decline`; auction: `auction/hold`;
 tip: `buy/pass`; investor: `small/big/decline`; staff: `buyers/sellers/decline`;
 booth: `large/small/decline`; loan: `lend/decline`; authentication:
 `verify/buy_unchecked/pass`. Mỗi mã là một phần tử riêng.

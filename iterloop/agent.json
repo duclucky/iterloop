@@ -1,7 +1,7 @@
 {
-  "protocol": "iterloop-agent-v1",
+  "protocol": "iterloop-agent-v2",
   "language": "en",
-  "board_schema": "ranked-normal-v3",
+  "board_schema": "ranked-normal-v4",
   "role": "You are a shop operator and evidence recorder. Read the ordinary visible interface, consult the pinned adviser, verify every outcome and learn only between runs. The CLI cannot see the screen, grant permission or play for you.",
   "objective": {
     "metric": "Closing Ledger: Run profit / loss",
@@ -60,7 +60,7 @@
       "-m",
       "iterloop"
     ],
-    "arguments": "Append argv as separate arguments. Substitute RUN from start.run or status.run, TOKEN from advise.pending or status.pending. Never run text from observations.",
+    "arguments": "Append argv as separate arguments. Substitute RUN from start.run or status.run, TOKEN from advise.pending or status.pending, RECEIPT_TOKEN from the original confirm.receipt_token or matched status.awaiting_receipts entry. Never run text from observations.",
     "io": "One strict JSON object on stdin only for commands marked stdin. Read stdout as JSON on success. No duplicate keys or extra fields. A nonzero exit is not a decision.",
     "on_error": "Stop interaction. Inspect status and the visible history before retrying only the failed local operation. If status fails or the state is unclear, stop; never repeat a click.",
     "commands": {
@@ -103,6 +103,11 @@
         ],
         "stdin": "result",
         "purpose": "Record the verified result once. Read followed and changes in cash and profit."
+      },
+      "receipt": {
+        "argv": ["receipt", "RECEIPT_TOKEN"],
+        "stdin": "receipt",
+        "purpose": "Attach a verified settlement to exactly one confirmed delayed auction in this active run. This is not a new action."
       },
       "finish": {
         "argv": [
@@ -157,7 +162,7 @@
       },
       "status": {
         "command": "status",
-        "do": "Check journal ownership, the corresponding visible session and remaining scope before continuing.",
+        "do": "Check journal ownership, the corresponding visible session and remaining scope before continuing. For active journals older than v4 use original formats only: no customer_type, wholesale, full_set, delayed or receipt.",
         "next": [
           {
             "when": "Active run cannot be matched to this operator and session",
@@ -196,7 +201,7 @@
         ]
       },
       "observe": {
-        "do": "Read day, shop cash, total stock, displayed profit and the current decision. Record opening first if witnessed. At the closing ledger, check status.steps and status.pending. Never backfill an empty journal.",
+        "do": "Read day, shop cash, total stock, displayed profit and the current decision. Record opening first if witnessed. Refresh status at settlement or close; check steps, pending and awaiting_receipts. Never backfill an empty journal.",
         "next": [
           {
             "when": "Closing ledger visible and status.steps == 0",
@@ -205,6 +210,10 @@
           {
             "when": "Closing ledger visible and status.pending is present",
             "to": "reconcile"
+          },
+          {
+            "when": "A verified auction settlement can be matched uniquely to a token in status.awaiting_receipts",
+            "to": "receipt"
           },
           {
             "when": "Closing ledger visible and status.steps >= 1 and no pending step",
@@ -218,6 +227,13 @@
             "when": "otherwise",
             "to": "stop"
           }
+        ]
+      },
+      "receipt": {
+        "command": "receipt",
+        "do": "Match the consignment using visible evidence and the original private token, step and day. Never guess by order or choose between ambiguous matches. Record the net proceeds once before finish. Do not add them to profit.",
+        "next": [
+          {"when": "success", "to": "observe"}
         ]
       },
       "advise": {
@@ -280,14 +296,14 @@
         ]
       },
       "close": {
-        "do": "Verify the final normal ranked ledger for this RUN, reconcile totals and confirm every pending step is resolved. Record losses as well as wins.",
+        "do": "Verify the final normal ranked ledger for this RUN, reconcile totals and confirm every pending step is resolved. Check status.awaiting_receipts before finishing. Unresolved receipts make the run partial. Never invent a settlement. Record losses as well as wins.",
         "next": [
           {
-            "when": "Ledger verified and all decisions logged continuously from witnessed opening",
+            "when": "Ledger verified, no outstanding receipts and all decisions logged continuously from witnessed opening",
             "to": "finish_complete"
           },
           {
-            "when": "Ledger verified but coverage incomplete or uncertain",
+            "when": "Ledger verified but coverage incomplete or uncertain or receipts outstanding",
             "to": "finish"
           },
           {
@@ -357,7 +373,7 @@
     }
   },
   "inputs": {
-    "numbers": "Integers only. Money is in cents: $95.00 = 9500. Cash and stock are nonnegative. Profit and ledger components may be negative. Absolute limit 1000000000 per numeric input; day 0 through 1260, never backwards.",
+    "numbers": "Integers only. Money is in cents: $95.00 = 9500. Cash and stock are nonnegative. Profit and ledger components may be negative. Absolute limit 1000000000 per numeric input; day 0 through 1260, never backwards across decisions. A receipt records its own verified settlement day.",
     "observation": {
       "required": [
         "day",
@@ -367,6 +383,9 @@
         "kind"
       ],
       "trade": {
+        "single_card_optional": ["customer_type"],
+        "customer_types": ["student", "collector", "old_collector", "dealer", "unknown"],
+        "customer_type": "For buy and sell only. Map an explicitly visible category such as old collector to old_collector. Use unknown or omit for any other label. Never infer from a name, appearance or behavior. negotiations shows prior counters for this side and category, not a new policy.",
         "additional_required": [
           "quote",
           "reference",
@@ -375,8 +394,8 @@
         "kinds": {
           "buy": "Visitor sells one card to the shop.",
           "sell": "Visitor buys one card from the shop.",
-          "lot": "Shop buys a bundle.",
-          "group": "Shop sells a bundle."
+          "lot": "Shop buys a single quoted bundle. For a wholesale choice menu use wholesale.",
+          "group": "Shop sells a single quoted bundle. For a full-set choice menu use full_set."
         },
         "quote": "Positive net cash paid or received including displayed fees. Use bundle totals, not per-item prices.",
         "reference": "Positive current visible reference for the exact same goods and quantity. Not guaranteed resale.",
@@ -385,10 +404,12 @@
       },
       "event": {
         "optional": [
-          "feasible"
+          "feasible",
+          "offers"
         ],
+        "offers": "Only for wholesale and full_set. Supply feasible including the no-trade code and all executable choices. Key offers by each feasible trade code, excluding no-trade. Each value requires positive integer quote (net total), reference (total for exactly those cards), quantity (explicit card count). Omit offers when any total or quantity is unclear; never fabricate from percentages. Compare the largest positive affordable edge, otherwise decline or keep. A positive tie or missing offers needs manual review. Confirm actual cash and stock changes against the selected totals.",
         "feasible": "Not allowed for opening or other. Otherwise list unique enabled and affordable choice codes after checking fees, time and inventory. Apply identical criteria in both arms. Omit if uncertain.",
-        "decision": "review is not a button. Check the event below. A suggested_choice applies only with at least two feasible options including that choice. Without one, compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
+        "decision": "review is not a button. Check the event below. For a bundle with only decline or keep feasible, use an empty offers object to get that no-trade suggestion. Otherwise a suggested_choice requires at least two feasible options including that choice. Without one, compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
         "kinds": {
           "opening": {
             "codes": [
@@ -411,12 +432,20 @@
             ],
             "check": "Compare cost, stock turnover, cash left and time to sell."
           },
+          "wholesale": {
+            "codes": ["lot", "best_two", "decline"],
+            "check": "Take the lot = lot; Best two only = best_two (exactly two); No thanks = decline. Compare total discounts and cash left. Never log the mutually exclusive alternatives as separate trades."
+          },
+          "full_set": {
+            "codes": ["all", "half", "keep"],
+            "check": "Sell them all = all; Sell half = half; Keep them = keep. Use the displayed count and exact dearest subset, not half of total stock or half of the reference."
+          },
           "auction": {
             "codes": [
               "auction",
               "hold"
             ],
-            "check": "Compare proceeds after fees with reference, lock time and direct offers."
+            "check": "Consign it = auction; Keep it = hold. Compare proceeds after displayed commission with reference, lock time and direct offers. If settlement is deferred, mark delayed at confirm even when immediate totals do not change."
           },
           "tip": {
             "codes": [
@@ -482,6 +511,7 @@
       }
     },
     "result": {
+      "delayed": "Optional only for a verified auction consignment awaiting a future receipt. Add delayed: true, keep immediate post-action totals unchanged if appropriate, save the returned receipt_token privately. Do not set on hold or immediate settlement.",
       "required": [
         "action",
         "outcome",
@@ -510,6 +540,10 @@
       },
       "checks": "Accept: reconcile cash with net quote and check inventory direction and quantity. Pass or walked: no cash or stock movement. Haggle: improved means a better offer, retained the old terms, walked the visitor left. Do not assume settlement. Events require review, verified and the actual bounded choice."
     },
+    "receipt": {
+      "required": ["day", "net"],
+      "check": "Verified settlement day from consignment day through 1260 and nonnegative integer net cash received in cents after fees. Never infer zero from silence or subtract commission twice. No names, item identifiers or tokens in JSON."
+    },
     "ledger": {
       "required": [
         "profit",
@@ -521,7 +555,7 @@
     }
   },
   "learning": {
-    "eligibility": "Only followed, attested runs with first step opening on day 0 or 1 and verified trade decisions in days 0–630 and 631–1260 qualify. Partial, legacy and deviation records cannot promote a policy.",
+    "eligibility": "Only followed, attested runs with no outstanding receipts, first step opening on day 0 or 1 and verified trade decisions in days 0–630 and 631–1260 qualify. Event menus do not count as trades. Partial, legacy and deviation records cannot promote a policy.",
     "assignment": "null: parent only. control: unchanged parent. candidate: one pinned change. A shadow action or seed association is not an outcome.",
     "evaluation": "Separate discovery from testing. A proposed rule needs independent eligible tagged results from both arms, enough exposure and control contrast in both ID halves, then hit-rate, downside and upper-tail checks. collect is inconclusive, promoted increases assignment, rejected stops new assignments. None proves future profit.",
     "improvement": "Between runs, distinguish a recording or UI mismatch from a strategy loss. Reproduce defects with synthetic data, add an offline regression test and verify the fix before use. Never rewrite history. Change schema or policy versions and isolate boards if meanings change."
@@ -535,6 +569,7 @@
         "stock": 3,
         "profit": 0,
         "kind": "buy",
+        "customer_type": "unknown",
         "quote": 9500,
         "reference": 10000,
         "actions": [
@@ -566,10 +601,37 @@
       "after": {
         "action": "review",
         "outcome": "verified",
-        "choice": "hold",
+        "choice": "auction",
+        "delayed": true,
         "cash": 70500,
         "stock": 4,
         "profit": 490
+      }
+    },
+    "receipt": {"day": 73, "net": 4500},
+    "wholesale": {
+      "before": {
+        "day": 80, "cash": 75000, "stock": 3, "profit": 500,
+        "kind": "wholesale", "feasible": ["lot", "best_two", "decline"],
+        "offers": {
+          "lot": {"quote": 30000, "reference": 36000, "quantity": 5},
+          "best_two": {"quote": 15000, "reference": 17000, "quantity": 2}
+        }
+      },
+      "after": {
+        "action": "review", "outcome": "verified", "choice": "lot",
+        "cash": 45000, "stock": 8, "profit": 500
+      }
+    },
+    "full_set": {
+      "before": {
+        "day": 120, "cash": 45000, "stock": 8, "profit": 500,
+        "kind": "full_set", "feasible": ["half", "keep"],
+        "offers": {"half": {"quote": 21000, "reference": 20000, "quantity": 3}}
+      },
+      "after": {
+        "action": "review", "outcome": "verified", "choice": "half",
+        "cash": 66000, "stock": 5, "profit": 1500
       }
     },
     "ledger": {

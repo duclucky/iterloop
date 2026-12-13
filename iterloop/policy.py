@@ -7,9 +7,13 @@ TARGET = 1_000_000
 LIMIT = 1_000_000_000
 KINDS = ("buy", "sell", "lot", "group")
 ACTIONS = ("accept", "haggle", "pass")
+CUSTOMERS = ("student", "collector", "old_collector", "dealer", "unknown")
+BUNDLES = ("wholesale", "full_set")
 REVIEW = {
     "opening": "Compare starting cash, inventory and demand. Keep opening choices consistent.",
     "delivery": "Compare net cost with added stock, turnover and remaining days.",
+    "wholesale": "Compare total discounts, remaining cash and time to sell each bundle.",
+    "full_set": "Compare total net premiums for all cards and the exact subset offered.",
     "auction": "Compare proceeds after fees with reference, lock time and direct offers.",
     "tip": "Price both success and failure, including time to exit. No guaranteed resale.",
     "investor": "Compare added deliveries with dilution on the entire run.",
@@ -23,6 +27,8 @@ OPTIONS = tuple(f"option_{i}" for i in range(1, 9))
 CHOICES = {
     "opening": ("start",) + OPTIONS,
     "delivery": ("accept", "decline"),
+    "wholesale": ("lot", "best_two", "decline"),
+    "full_set": ("all", "half", "keep"),
     "auction": ("auction", "hold"),
     "tip": ("buy", "pass"),
     "investor": ("small", "big", "decline"),
@@ -32,7 +38,7 @@ CHOICES = {
     "authentication": ("verify", "buy_unchecked", "pass"),
     "other": OPTIONS,
 }
-EVENT_RULES = {k: v for k, v in CHOICES.items() if k not in ("opening", "other")}
+EVENT_RULES = {k: v for k, v in CHOICES.items() if k not in ("opening", "other", *BUNDLES)}
 
 
 def rule(policy, kind, choice):
@@ -64,22 +70,61 @@ def event_exposed(state, choice):
     return len(feasible) >= 2 and choice in feasible
 
 
+def bundle_choice(state):
+    kind, offers = state["kind"], state["offers"]
+    fallback = CHOICES[kind][-1]
+    feasible = state.get("feasible", [])
+    require(fallback in feasible, "include the enabled no-trade choice")
+    fields(offers, [code for code in feasible if code != fallback])
+    edges = {fallback: 0}
+    for code, offer in offers.items():
+        fields(offer, ("quote", "reference", "quantity"))
+        for value in offer.values():
+            integer(value, 1)
+        price, mark, quantity = offer["quote"], offer["reference"], offer["quantity"]
+        if kind == "wholesale":
+            require(code != "best_two" or quantity == 2, "expected exactly two cards")
+            if price <= state["cash"]:
+                edges[code] = mark - price
+        else:
+            require(quantity <= state["stock"], "not enough stock for set")
+            edges[code] = price - mark
+    whole, subset, _ = CHOICES[kind]
+    if whole in offers and subset in offers:
+        require(offers[whole]["quantity"] >= offers[subset]["quantity"],
+                "subset larger than complete bundle")
+    # Never break a positive tie by JSON key order.
+    best = max(edges.values())
+    winners = [code for code, edge in edges.items() if edge == best]
+    if best == 0:
+        return fallback
+    return winners[0] if len(winners) == 1 else None
+
+
 def observe(state):
+    """Validate one observation and return any unambiguous bundle choice."""
     require(type(state) is dict, "expected an observation")
     keys = ("day", "cash", "stock", "profit", "kind")
     manual = state.get("kind") in tuple(REVIEW)
     if manual and "feasible" in state:
-        codes = EVENT_RULES.get(state["kind"], ())
+        codes = CHOICES[state["kind"]] if state["kind"] not in ("opening", "other") else ()
         feasible = state["feasible"]
         require(type(feasible) is list and feasible and all(c in codes for c in feasible)
                 and len(feasible) == len(set(feasible)), "list unique feasible event codes")
         keys += ("feasible",)
+    if state.get("kind") in BUNDLES and "offers" in state:
+        keys += ("offers",)
+    if state.get("kind") in ("buy", "sell") and "customer_type" in state:
+        require(state["customer_type"] in CUSTOMERS, "unknown customer category")
+        keys += ("customer_type",)
     fields(state, keys if manual else keys + ("quote", "reference", "actions"))
     integer(state["day"], 0, 1260)
     integer(state["cash"])
     integer(state["stock"])
     integer(state["profit"], -LIMIT)
     if manual:
+        if "offers" in state:
+            return bundle_choice(state)
         return
     integer(state["quote"], 1)
     integer(state["reference"], 1)
@@ -95,7 +140,7 @@ def observe(state):
 
 
 def recommend(state, policy, snapshot):
-    observe(state)
+    bundle = observe(state)
     require(policy in POLICIES, "unknown policy")
     trial = snapshot.get("assignment")
     change = None
@@ -107,6 +152,9 @@ def recommend(state, policy, snapshot):
                   "choice_codes": CHOICES[state["kind"]]}
         if change and event_exposed(state, change):
             advice["suggested_choice"] = change
+        if bundle:
+            advice["suggested_choice"] = bundle
+            advice["reason"] = "Largest positive executable net edge, or no trade if none."
         return advice
     kind, price, mark = state["kind"], state["quote"], state["reference"]
     buying = kind in ("buy", "lot")
@@ -131,16 +179,27 @@ def recommend(state, policy, snapshot):
         else:
             other = "haggle"
 
-    return {
+    advice = {
         "policy": policy, "action": action, "reason": reason,
         "shadow": other, "trigger": trigger, "edge_cents": edge,
         "context": snapshot["by_kind"][kind],
     }
+    if kind in ("buy", "sell"):
+        customer = state.get("customer_type", "unknown")
+        advice["negotiations"] = {
+            p: stats["customers"][customer] for p, stats in advice["context"].items()
+            if customer in stats.get("customers", {})
+        }
+    return advice
 
 
 def verify(state, decision, result):
     keys = ("action", "outcome", "cash", "stock", "profit")
     manual = state["kind"] in REVIEW
+    if state["kind"] == "auction" and type(result) is dict and "delayed" in result:
+        require(result["delayed"] is True and result.get("choice") == "auction",
+                "mark delayed only for a confirmed auction awaiting settlement")
+        keys += ("delayed",)
     fields(result, keys + ("choice",) if manual else keys)
     followed = result["action"] == decision["action"]
     if manual:
@@ -162,6 +221,19 @@ def verify(state, decision, result):
     if action == "pass" or outcome == "walked":
         require((result["cash"], result["stock"]) == (state["cash"], state["stock"]),
                 "unexpected movement without a trade; reconcile or stop")
+    if state["kind"] in BUNDLES:
+        direction = 1 if state["kind"] == "wholesale" else -1
+        quantity = direction * (result["stock"] - state["stock"])
+        price = direction * (state["cash"] - result["cash"])
+        if choice == CHOICES[state["kind"]][-1]:
+            require(quantity == price == 0, "unexpected movement without a bundle trade")
+        else:
+            require(quantity > 0 and price > 0, "bundle trade direction mismatch")
+            require(choice != "best_two" or quantity == 2, "expected exactly two cards")
+            offer = state.get("offers", {}).get(choice)
+            if offer:
+                require((quantity, price) == (offer["quantity"], offer["quote"]),
+                        "bundle totals do not reconcile")
     if action == "accept":
         buying = state["kind"] in ("buy", "lot")
         delta = -state["quote"] if buying else state["quote"]

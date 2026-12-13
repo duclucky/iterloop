@@ -64,6 +64,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual({kind: tuple(spec["codes"]) for kind, spec in events.items()},
                          policy.CHOICES)
         self.assertEqual(set(observation["trade"]["kinds"]), set(policy.KINDS))
+        self.assertEqual(tuple(observation["trade"]["customer_types"]), policy.CUSTOMERS)
 
     def test_examples_round_trip_in_isolated_journal(self):
         examples = self.protocol["synthetic_only"]
@@ -71,12 +72,20 @@ class ProtocolTests(unittest.TestCase):
             shared = Path(tmp) / "board"
             shared.mkdir()
             run = journal.start(db, shared)
-            for kind in ("trade", "event"):
+            for kind in ("trade", "event", *policy.BUNDLES):
                 example = examples[kind]
                 step = journal.advise(db, example["before"])
-                journal.confirm(db, step["pending"], example["after"])
+                if kind in policy.BUNDLES:
+                    self.assertEqual(step["suggested_choice"], example["after"]["choice"])
+                result = journal.confirm(db, step["pending"], example["after"])
+                if kind == "event":
+                    journal.receipt(db, result["receipt_token"], examples["receipt"])
             result = journal.finish(db, shared, run["run"], examples["ledger"])
             self.assertEqual(result["evidence"], "partial")
+            self.assertEqual(result["contexts"]["auction"]["net"], examples["receipt"]["net"])
+            for kind in policy.BUNDLES:
+                self.assertEqual(result["contexts"][kind]["choices"],
+                                 {examples[kind]["after"]["choice"]: 1})
 
     def test_ledger_without_observations_archives_empty_journal(self):
         edges = self.protocol["workflow"]["states"]["observe"]["next"]
