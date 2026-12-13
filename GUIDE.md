@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v11, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v12, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -180,7 +180,7 @@ không bấm lại. Nếu chưa rõ, giữ bước chờ và dừng; chỉ dùng
 để loại ván xấu. Lỗi ghi sổ: kiểm tra `status`, chỉ thử lại **lệnh ghi sổ** với
 cùng dữ liệu sau khi đối chiếu. Không xóa bảng riêng hay chia sẻ sổ cục bộ.
 
-**Đã sang sự kiện khác nhưng không có lịch sử lựa chọn:** chỉ áp dụng nếu
+**Đã sang sự kiện khác sau khi từ chối miễn phí:** chỉ áp dụng nếu
 đã đánh dấu và bấm đúng một lần để từ chối miễn phí theo
 `inputs.advance.allowed_marked_choices`. Với mua sỉ, nếu cả hai nút mua bị
 khóa và chỉ có thể từ chối, dùng `"feasible":["decline"],"offers":{}`.
@@ -228,12 +228,20 @@ Giá tham chiếu cuối cùng không chứng minh giá trị chốt sổ.
 ### Thử nghiệm thuê người thu hút khách mua
 
 Chỉ khi được phép thử trên ván mới, dùng `--buyer-trial` **thay cho**
-`--risk-trial`. Kiểm tra `buyers-v1` và `buyer_arm`; không bốc lại.
+`--risk-trial`. Kiểm tra `buyers-v2` và `buyer_arm`; không bốc lại.
 Hai nhóm dùng cùng quy tắc `reserve-v4` và mua thẳng khi biên mỏng.
 Chỉ nhóm `hire` được thuê một lần ở cơ hội đầu tiên đủ điều kiện:
 phí một lần 90 đô trong game, Buyers 55% → 75%, ít nhất 6 thẻ, có từ
 900 đô và đủ tiền cho các nghĩa vụ khác, muộn nhất ngày 1155. Không
 dùng tiền thật. Còn lại chọn từ chối miễn phí nếu thấy rõ.
 Xem [điều kiện và ví dụ](README.md#optional-buyer-traffic-trial).
-Giữa các ván dùng `study --trial buyers-v1`. Không suy ra thời hạn hay
+Giữ nguyên ván `buyers-v1` trên v11, không chuyển nhóm hay thay ván bị loại.
+Chỉ xác nhận thuê khi có `hire_evidence` từ lịch sử hoặc phản hồi rõ ràng
+và số liệu khớp. Riêng `buyers-v2`, sau đúng một lần bấm thuê đã đánh dấu
+nhưng chưa xác minh, nếu thấy đề nghị mua một thẻ vào ngày sau, kho không
+đổi, tiền giảm đúng 90 đô và đủ mọi điều kiện `inputs.advance.buyer_attempt`,
+dùng `advance TOKEN` để ghi bước chưa rõ. Không suy ra đã thuê, đã trả phí
+hay thay đổi lợi nhuận. Không bấm lại, không thuê nữa. Nếu thiếu điều kiện,
+giữ bước chờ và dừng.
+Giữa các ván dùng `study --trial buyers-v2`. Không suy ra thời hạn hay
 hiệu quả từ tiền thu về, dữ liệu thiếu hoặc tỷ lệ trên nút.

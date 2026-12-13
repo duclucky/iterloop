@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from . import board
 from .board import encode, parse
-from .policy import BASE, BUNDLES, BUYERS, BUYER_ARMS, CAPITAL_TRIALS, CHOICES, EXIT_TRIALS
+from .policy import BASE, BUNDLES, BUYERS, BUYERS_V1, BUYER_ARMS, CAPITAL_TRIALS, CHOICES, EXIT_TRIALS
 from .policy import FREE_REFUSALS, LIMIT, RISK, TARGET, TRIAL
 from .policy import fields, integer, lot_key, recommend, require, reserve, verify
 
@@ -69,6 +69,8 @@ def active(db):
 def current(db, *, closing_run=False):
     run = active(db)
     require(run is not None, "no active journal")
+    require(parse(run["snapshot"]).get("risk_trial") != BUYERS_V1,
+            "buyers-v1 is read-only here; use the original pinned client")
     if not closing_run:
         require(not published(run), "result already published; retry finish with same ledger")
     return run
@@ -219,7 +221,7 @@ def release_used(db, run_id):
 
 
 def buyer_used(db, run_id):
-    # Consume the first eligible offer even when a marked refusal advanced without proof.
+    # A gap spends the opportunity too, regardless of the marked choice.
     rows = db.execute("SELECT entry FROM steps WHERE run=? AND pending=0", (run_id,))
     return any(parse(row["entry"])["advice"].get("traffic", {}).get("eligible") for row in rows)
 
@@ -274,11 +276,7 @@ def attempt(db, token, intent):
     return {"step": step["seq"], "marked": True}
 
 
-def advance(db, token, data):
-    """Record a coverage gap and reserve the distinct next decision atomically."""
-    run = current(db)
-    step, entry = pending_step(db, run, token)
-    require(parse(run["snapshot"]).get("schema") == board.SCHEMA, "advance requires a v4 journal")
+def free_gap(entry, data):
     before = entry["before"]
     intent = entry.get("attempt", {})
     choice = FREE_REFUSALS.get(before["kind"])
@@ -296,8 +294,40 @@ def advance(db, token, data):
             "unexplained cash or stock change")
     if delivered:
         integer(state.get("day"), before["day"] + 1, 1260)
+    return {"next_day": state.get("day"), "delivered": delivered}
+
+
+def buyer_gap(snapshot, entry, data):
+    fields(data, ("new_event", "unverified_buyer_attempt", "next"))
+    require(data["new_event"] is True and data["unverified_buyer_attempt"] is True,
+            "verify a distinct decision after one unconfirmed buyer attempt")
+    before, advice = entry["before"], entry["advice"]
+    require(snapshot.get("risk_trial") == BUYERS and snapshot.get("buyer_arm") == "hire"
+            and before["kind"] == "staff" and advice.get("traffic", {}).get("eligible")
+            and advice.get("suggested_choice") == "buyers"
+            and entry.get("attempt") == {"action": "review", "choice": "buyers"},
+            "requires a marked eligible buyer attempt in the buyers-v2 hire arm")
+    state = data["next"]
+    require(type(state) is dict and state.get("kind") == "sell", "expected a new single-card bid")
+    integer(state.get("day"), before["day"] + 1, 1260)
+    require(state.get("stock") == before["stock"]
+            and state.get("cash") == before["cash"] - before["traffic"]["fee"],
+            "cash change or stock does not match the narrow buyer gap")
+    return {"next_day": state["day"], "unattributed_cash_change": state["cash"] - before["cash"]}
+
+
+def advance(db, token, data):
+    """Record a coverage gap and reserve the distinct next decision atomically."""
+    run = current(db)
+    step, entry = pending_step(db, run, token)
+    snapshot = parse(run["snapshot"])
+    require(snapshot.get("schema") == board.SCHEMA, "advance requires a v4 journal")
+    if type(data) is dict and "unverified_buyer_attempt" in data:
+        entry["gap"] = buyer_gap(snapshot, entry, data)
+    else:
+        entry["gap"] = free_gap(entry, data)
+    state = data["next"]
     advice = _reserve(db, run, step, state)
-    entry["gap"] = {"next_day": state["day"], "delivered": delivered}
     db.execute("UPDATE steps SET entry=?, pending=0 WHERE run=? AND seq=?",
                (encode(entry), step["run"], step["seq"]))
     return {"unverified_step": step["seq"], "eligible_for_policy": False, **advice}

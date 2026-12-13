@@ -61,7 +61,10 @@ Only after a fresh explicit request to play, and if permitted by the organizer:
    new decision after a marked free menu refusal listed in
    `inputs.advance.allowed_marked_choices`, check every `inputs.advance`
    condition. Disabled alternatives are not proof. This records a gap, not a choice, and returns
-   fresh advice for the new decision only. Never omit losses.
+   fresh advice for the new decision only. A separate
+   [buyers-v2 gap](README.md#unverified-buyer-attempt) requires every
+   `inputs.advance.buyer_attempt` condition. A debit proves neither a hire
+   nor a fee. Keep buyers-v1 on v11. Never omit losses.
 5. Record only the confirmed final ledger. Use `--all-decisions` only with
    uninterrupted coverage from the opening through closing and no
    `status.unverified_steps`; otherwise keep
@@ -78,10 +81,10 @@ unresolved receipt makes the record partial. See [examples](README.md#reading-th
 
 For the separate [buyer traffic experiment](README.md#optional-buyer-traffic-trial),
 start an authorized fresh run with `--buyer-trial` **instead** of
-`--risk-trial`. Check `buyers-v1` and the pinned `buyer_arm`. Follow
+`--risk-trial`. Check `buyers-v2` and the pinned `buyer_arm`. Follow
 `buyer_trial` in the English protocol: at most one explicit, bounded
 in-game buyer hire, never real money. Both arms use the reserve-v4
-rules below with direct thin buys. Do not redraw. Use `study --trial buyers-v1`
+rules below with direct thin buys. Do not redraw. Use `study --trial buyers-v2`
 between runs only. Neither sales receipts nor partial runs prove efficacy.
 
 For explicitly authorized **new** experiments only, see the

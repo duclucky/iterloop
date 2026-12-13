@@ -3,7 +3,7 @@
 from collections import Counter
 
 from . import board, journal
-from .policy import BASE, BUYERS, BUYER_ARMS, BUYER_WINDOW, EXIT_TRIALS, RISK, RISK_TRIALS, TRIAL, require
+from .policy import BASE, BUYER_ARMS, BUYER_TRIALS, BUYER_WINDOW, EXIT_TRIALS, RISK, RISK_TRIALS, TRIAL, require
 
 SAMPLE = 30
 STARTING_CENTS = 300_000
@@ -171,15 +171,17 @@ def buyer_run(db, run):
             fee_paid=-entry["effect"]["delta_cash"] if verified else None,
             displayed_profit_change=entry["effect"]["delta_profit"] if verified else None,
             window=buyer_window(entries[i + 1:], day))
+        if "unattributed_cash_change" in entry.get("gap", {}):
+            record["opportunity"]["unattributed_cash_change"] = entry["gap"]["unattributed_cash_change"]
         break
     return record
 
 
-def buyer_study(db):
+def buyer_study(db, trial):
     arms = {arm: dict(assigned=0, excluded=0, outside_sample=0, runs=[]) for arm in BUYER_ARMS}
     for run in db.execute("SELECT * FROM runs ORDER BY rowid"):
         snap = board.parse(run["snapshot"])
-        if snap.get("risk_trial") != BUYERS or snap.get("schema") != board.SCHEMA:
+        if snap.get("risk_trial") != trial or snap.get("schema") != board.SCHEMA:
             continue
         arm = arms[snap["buyer_arm"]]
         arm["assigned"] += 1
@@ -200,7 +202,7 @@ def buyer_study(db):
                    unverified=sum(o["actual"] is None for o in offers))
     status = ("incomplete" if any(a["excluded"] for a in arms.values()) else
               "collect" if any(a["closed"] < SAMPLE for a in arms.values()) else "descriptive_only")
-    return dict(trial=BUYERS, status=status, sample_per_arm=SAMPLE, arms=arms,
+    return dict(trial=trial, status=status, sample_per_arm=SAMPLE, arms=arms,
                 window_days=BUYER_WINDOW, policy_credit=False,
                 warning="Partial-run diagnostics only. No efficacy estimate. Proceeds are not profit.")
 
@@ -209,8 +211,8 @@ def evaluate(db, trial=RISK):
     require(trial in RISK_TRIALS, "unknown trial")
     require(not db.execute("SELECT 1 FROM runs WHERE state='active'").fetchone(),
             "inspect the study only between runs")
-    if trial == BUYERS:
-        return buyer_study(db)
+    if trial in BUYER_TRIALS:
+        return buyer_study(db, trial)
     arms = {p: dict(counts(), assigned=0, no_offer=0, excluded=0, outside_sample=0)
             for p in (BASE, TRIAL)}
     observed = {"buy": {}, "sell": {}}
@@ -218,7 +220,7 @@ def evaluate(db, trial=RISK):
     capital = []
     for run in db.execute("SELECT * FROM runs ORDER BY rowid"):
         snap = board.parse(run["snapshot"])
-        if snap.get("schema") != board.SCHEMA or snap.get("risk_trial") == BUYERS:
+        if snap.get("schema") != board.SCHEMA or snap.get("risk_trial") in BUYER_TRIALS:
             continue
         pilot = snap.get("risk_trial") == trial
         arm = arms[run["policy"]]

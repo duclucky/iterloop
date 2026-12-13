@@ -1,5 +1,5 @@
 {
-  "protocol": "iterloop-agent-v11",
+  "protocol": "iterloop-agent-v12",
   "language": "en",
   "board_schema": "ranked-normal-v4",
   "role": "You are a shop operator and evidence recorder. Read the ordinary visible interface, consult the pinned adviser, verify every outcome and learn only between runs. The CLI cannot see the screen, grant permission or play for you.",
@@ -95,8 +95,8 @@
       "study": {
         "argv": ["study"],
         "optional_argv": ["--trial", "reserve-v1"],
-        "buyer_argv": ["study", "--trial", "buyers-v1"],
-        "purpose": "Between runs only. Use --trial buyers-v1 for buyer hiring only. Compare reserve-v4 arms by default. Use --trial reserve-v1, --trial reserve-v2 or --trial reserve-v3 for earlier trials, never pool sample slots across versions. The separate observed counts exclude buyers-v1. No strategy selection, board changes or permission to play."
+        "buyer_argv": ["study", "--trial", "buyers-v2"],
+        "purpose": "Between runs only. Use --trial buyers-v2 for new buyer runs or --trial buyers-v1 for the original pilot. Compare reserve-v4 arms by default. Use --trial reserve-v1, --trial reserve-v2 or --trial reserve-v3 for earlier trials, never pool sample slots across versions. The separate observed counts exclude both buyer trials. No strategy selection, board changes or permission to play."
       },
       "advise": {
         "argv": [
@@ -113,7 +113,7 @@
       "advance": {
         "argv": ["advance", "TOKEN"],
         "stdin": "advance",
-        "purpose": "Only after a clearly advanced free event: record an unverified gap on the old token and reserve the distinct next observation in one local transaction. Returns advice with a NEW pending token. Does not confirm or act."
+        "purpose": "Only after a supported free refusal or buyers-v2 buyer_attempt gap: retire the old token as unverified and reserve the distinct next observation atomically. Returns advice with a NEW pending token. Does not confirm or act."
       },
       "confirm": {
         "argv": [
@@ -184,7 +184,7 @@
         "do": "Check journal ownership, the corresponding visible session and remaining scope before continuing. For active journals older than v4 use original formats only: no customer_type, wholesale, full_set, delayed or receipt.",
         "next": [
           {
-            "when": "Active run cannot be matched to this operator and session",
+            "when": "Active run cannot be matched to this operator and session, or risk_trial is buyers-v1 (read-only in v12; keep the original v11 client)",
             "to": "stop"
           },
           {
@@ -211,7 +211,7 @@
       },
       "start": {
         "command": "start",
-        "do": "Default: standard start. For an explicitly authorized fresh trial append --risk-trial for reserve-v4 OR --buyer-trial for buyers-v1. Keep run, policy, board.revision, board.assignment, board.risk_trial and board.buyer_arm if present. Never redraw or switch clients. If joining an explicitly authorized run late, use standard mode, mark coverage incomplete and never reconstruct the opening.",
+        "do": "Default: standard start. For an explicitly authorized fresh trial append --risk-trial for reserve-v4 OR --buyer-trial for buyers-v2. Keep run, policy, board.revision, board.assignment, board.risk_trial and board.buyer_arm if present. Never redraw or switch clients. If joining an explicitly authorized run late, use standard mode, mark coverage incomplete and never reconstruct the opening.",
         "next": [
           {
             "when": "success",
@@ -306,7 +306,7 @@
             "to": "confirm"
           },
           {
-            "when": "Choice unverified but this marked free event has clearly ended and every inputs.advance condition holds for a distinct next decision",
+            "when": "Choice unverified but the marked event has clearly ended and exactly one inputs.advance path (free refusal or buyers-v2 buyer_attempt) holds for a distinct next decision",
             "to": "advance"
           },
           {
@@ -415,7 +415,7 @@
       },
       "study": {
         "command": "study",
-        "do": "Use buyer_trial.evaluation for buyers-v1 or risk_trial.evaluation for reserve trials. No result is permission to play or promote. Keep the local journal private.",
+        "do": "Use buyer_trial.evaluation for buyers-v2 or risk_trial.evaluation for reserve trials. No result is permission to play or promote. Keep the local journal private.",
         "next": [{"when": "otherwise", "to": "stop"}]
       },
       "stop": {
@@ -437,12 +437,12 @@
       "trade": {
         "single_card_optional": ["customer_type", "counter_token", "exit"],
         "exit": {
-          "scope": "Optional object for reserve-v4 or buyers-v1 sell only. Omit unknown fields. On a linked counter repeat the same lot_card and hold_value if supplied; stop if evidence has changed.",
+          "scope": "Optional object for reserve-v4 or buyers-v2 sell only. Omit unknown fields. On a linked counter repeat the same lot_card and hold_value if supplied; stop if evidence has changed.",
           "lot_card": "Optional [purchase step, position], both one-based. Only for a unique visible match to a confirmed lot or wholesale purchase in this run, in purchased card order. Never infer from price, stock count or name. No game identifiers.",
           "hold_value": "Optional nonnegative cents. Only a directly evidenced net value of retaining this card comparable to this net bid, under explicit applicable terms. Not inventory current value, reference, last quote, aggregate held, acquisition price or a ratio inferred from net worth. Omit without direct evidence.",
           "free_counter": "Set true only when the enabled counter is clearly free, nonbinding and leads to a separate decision or walk. Omit if uncertain. Never count a better quote as a sale."
         },
-        "counter_token": "Only on advise for the immediate same-card decision after a marked improved or retained counter, mandatory then for reserve-v4 or buyers-v1. Use confirm.counter_token or status.awaiting_counter. This attests the visible same card, not inferred from balances. Require unchanged day, side, reference, stock, cash and displayed post-counter profit, enabled accept and pass only, Haggle gone. Read the actual new net quote (strictly better for improved, identical for retained). Never identify a card or customer in the journal. If uncertain stop; never insert a link retroactively. Mark and confirm the separate Accept or Pass using its own NEW pending token.",
+        "counter_token": "Only on advise for the immediate same-card decision after a marked improved or retained counter, mandatory then for reserve-v4 or buyers-v2. Use confirm.counter_token or status.awaiting_counter. This attests the visible same card, not inferred from balances. Require unchanged day, side, reference, stock, cash and displayed post-counter profit, enabled accept and pass only, Haggle gone. Read the actual new net quote (strictly better for improved, identical for retained). Never identify a card or customer in the journal. If uncertain stop; never insert a link retroactively. Mark and confirm the separate Accept or Pass using its own NEW pending token.",
         "customer_types": ["student", "collector", "old_collector", "dealer", "unknown"],
         "customer_type": "For buy and sell only. Map an explicitly visible category such as old collector to old_collector. Use unknown or omit for any other label. Never infer from a name, appearance or behavior. negotiations shows prior counters for this side and category, not a new policy.",
         "additional_required": [
@@ -459,7 +459,7 @@
         "quote": "Positive net cash paid or received including displayed fees. Use bundle totals, not per-item prices.",
         "reference": "Positive current visible reference for the exact same goods and quantity. Not guaranteed resale.",
         "actions": "List only unique enabled actions. Include pass. Accept requires a direct trade. Haggle only for buy or sell. Stop on unsupported controls or unclear totals.",
-        "decision": "From the shop's perspective edge = reference minus quote for purchases, quote minus reference for sales. For reserve-v4 or buyers-v1 single sales use risk_trial.sales instead. Otherwise: no positive edge, unaffordable purchase or disabled direct trade: pass. Otherwise accept unless the pinned adviser recommends haggle on an enabled single-card edge up to 8% of reference or reserve-v4 or buyers-v1 blocks the lot. A visitor can walk. Never count an alternative outcome."
+        "decision": "From the shop's perspective edge = reference minus quote for purchases, quote minus reference for sales. For reserve-v4 or buyers-v2 single sales use risk_trial.sales instead. Otherwise: no positive edge, unaffordable purchase or disabled direct trade: pass. Otherwise accept unless the pinned adviser recommends haggle on an enabled single-card edge up to 8% of reference or reserve-v4 or buyers-v2 blocks the lot. A visitor can walk. Never count an alternative outcome."
       },
       "event": {
         "optional": [
@@ -471,12 +471,12 @@
           "auth"
         ],
         "traffic": {
-          "scope": "buyers-v1 staff only. Include feasible listing all enabled alternatives, including the visibly free decline. Stop if decline is unclear. Omit traffic for missing terms; never supply defaults.",
+          "scope": "buyers-v2 staff only. Include feasible listing all enabled alternatives, including the visibly free decline. Stop if decline is unclear. Omit traffic for missing terms; never supply defaults.",
           "required_if_present": ["fee", "from_pct", "to_pct", "safe_game_fee"],
           "capture": "Copy the buyer option's fee in integer game cents and displayed Buyers percentages as whole numbers. safe_game_fee is true ONLY for a confirmed single game-currency charge, no real money or external payment, no further obligations and enough uncommitted cash after known costs. False or unknown bars hiring. No names, assumed duration or predicted sales."
         },
         "auth": {
-          "scope": "Optional only on reserve-v4 or buyers-v1 authentication events. Omit the object when any required term is unclear. Use only visible terms for this card. No inferred ratios or hidden assumptions.",
+          "scope": "Optional only on reserve-v4 or buyers-v2 authentication events. Omit the object when any required term is unclear. Use only visible terms for this card. No inferred ratios or hidden assumptions.",
           "required": ["reference", "quote", "genuine_bps", "fee", "real_price"],
           "visible": "Reference, unchecked price actually paid (quote), explicit genuine probability in basis points (0 to 10000; 80% = 8000), check fee, displayed price of a real one. Require matching probabilities on both paths. Preserve all prices separately.",
           "optional": ["fake_loss", "failure_cost", "success_cost", "commits"],
@@ -495,13 +495,13 @@
           "read": "Check returned set_offers against the menu before attempt. Same decision as ordinary offers: highest positive quote minus reference, keep if none, review positive ties. A spread is not profit. See synthetic_only.set_menu."
         },
         "pool_references": {
-          "scope": "Only reserve-v4 or buyers-v1 wholesale. Use when Best two only does not identify its pair but the exact two cards must come from this fully visible lot. If the exact reference total for each option is shown, use ordinary offers instead.",
+          "scope": "Only reserve-v4 or buyers-v2 wholesale. Use when Best two only does not identify its pair but the exact two cards must come from this fully visible lot. If the exact reference total for each option is shown, use ordinary offers instead.",
           "input": "Supply one positive integer reference in cents per visible card, including repeats. With this field, offers entries contain only quote (exact displayed total in cents) and quantity (lot = list length, best_two = 2). Include every enabled purchase, even if it would break the reserve. Include decline in feasible but never in offers. No names or identifiers.",
           "unknowns": "Never assume Best means dearest, divide the lot, reverse a discount, deduce rounding or assume what fees apply. If any card, pool membership, quote, quantity or additional charge is unclear, omit both pool_references and offers for review.",
           "read": "quoted_spreads gives min_spread, max_spread, quoted_cash_left and within_reserve per purchase. Use risk_trial.wholesale_bounds. Neither the price nor the spread proves settlement. Recheck terms before acting and stop on any mismatch."
         },
         "feasible": "Not allowed for opening or other. Otherwise list unique enabled and affordable choice codes after checking fees, time and inventory. Apply identical criteria in both arms. Omit if uncertain.",
-        "decision": "review is not a button. Check the event below. For a bundle with only decline or keep feasible, use an empty offers object to get that no-trade suggestion. Discovery trials require at least two feasible options. In reserve-v4 or buyers-v1 use risk_trial rules for wholesale and authentication. Without a suggestion compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
+        "decision": "review is not a button. Check the event below. For a bundle with only decline or keep feasible, use an empty offers object to get that no-trade suggestion. Discovery trials require at least two feasible options. In reserve-v4 or buyers-v2 use risk_trial rules for wholesale and authentication. Without a suggestion compare visible alternatives consistently. Recheck the UI. Confirm the actual code from choice_codes even on a deviation. A choice outside feasible or against a suggestion is off-policy.",
         "kinds": {
           "opening": {
             "codes": [
@@ -560,7 +560,7 @@
               "sellers",
               "decline"
             ],
-            "check": "buyers-v1: follow buyer_trial and supply traffic. Otherwise review manually. Never assume expiry or that a displayed percentage increases sales."
+            "check": "buyers-v2: follow buyer_trial and supply traffic. Otherwise review manually. Never assume expiry or that a displayed percentage increases sales."
           },
           "booth": {
             "codes": [
@@ -608,7 +608,16 @@
       "check": "Trade: one enabled action from the observation. Event: review plus the actual intended choice code. No outcome or post-action totals. Mandatory before acting under this protocol. Earlier unmarked steps may only be reconciled, never replayed."
     },
     "advance": {
-      "required": ["new_event", "no_cost", "delivered", "next"],
+      "select": "Exactly one payload. For a free refusal use free_required, allowed_marked_choices and preconditions. For a buyers-v2 hire attempt use buyer_attempt instead. Never mix fields or assume a fee. If any check fails, leave pending and stop.",
+      "buyer_attempt": {
+        "required": ["new_event", "unverified_buyer_attempt", "next"],
+        "scope": "Only buyers-v2 hire arm, first eligible staff menu with suggested_choice buyers and matching pre-existing review/buyers attempt. Not buyers-v1. Match the run, token and step via status. No replay.",
+        "new_event": "Boolean true only when the menu is gone and a distinct live single-card sell decision is visible on a strictly later day in the same run. Not an unchanged screen, timeout, redraw, receipt, subdialog or closing screen.",
+        "unverified_buyer_attempt": "Boolean true attests exactly one input, no matching history or feedback and no intervening action, delivery, receipt, other known movement or contrary evidence. Never infer this from the marker alone.",
+        "next": "Full current sell observation. Stock exactly unchanged and game cash exactly 9000 cents lower. Use actual displayed profit. Omit no_cost and delivered. Reject every other transition.",
+        "effect": "Spend the one opportunity. Never infer a hire, refusal, paid fee or immediate profit change. The private gap records only next_day and unattributed_cash_change. Use only the NEW token for the new offer. Partial forever, no validation credit."
+      },
+      "free_required": ["new_event", "no_cost", "delivered", "next"],
       "allowed_marked_choices": {
         "wholesale": "decline", "full_set": "keep", "auction": "hold",
         "tip": "pass", "investor": "decline", "staff": "decline",
@@ -626,10 +635,11 @@
       "next": "Full inputs.observation for the visible new decision, of a different kind excluding opening and other. Read actual new totals, including current displayed profit. Never use these as an immediate result for the previous event."
     },
     "result": {
-      "staff": "buyers-v1: review/verified with actual choice and displayed totals. Require explicit matching hire history or feedback, exact game fee debit and unchanged stock. A debit alone does not establish hiring or efficacy. Decline needs decline_evidence and unchanged cash and stock. Only a marked free decline can qualify for advance; never advance a hire. Freeze on ambiguity; never replay.",
+      "staff": "buyers-v2: review/verified with actual choice and immediate displayed totals. For buyers require hire_evidence, exact game fee debit and unchanged stock. A debit alone does not establish a hire or paid fee. Without proof use only inputs.advance.buyer_attempt if every condition holds; otherwise stop pending. Decline needs decline_evidence and unchanged cash and stock, or the free refusal gap if eligible. Never replay.",
+      "hire_evidence": "Required only for a buyers-v2 buyers confirmation: history for an explicit uniquely matching hire record, or feedback for visible confirmation of this exact hire. Never infer from balances, the next event or later traffic.",
       "full_set": "Confirm review/verified with actual choice and immediate displayed totals only after unique visible evidence. For priced sales require the exact selected payout as cash increase and exact card count as stock decrease. Record actual displayed profit separately: delta_profit is the immediate change; delta_cash is proceeds, not closing profit. For Keep them require decline_evidence. On mismatch stop, never replay.",
-      "isolated_worth": "Optional reserve-v4 or buyers-v1 confirmation only. For a marked settled trade or verified wholesale purchase with directly visible net worth immediately before and after, include {before, after} in cents (before positive, after nonnegative). This attests isolation: no delivery, receipt, repricing, day change or other simultaneous effect. Omit if unclear. Never substitute cash, quoted spread or inferred worth.",
-      "lot_prices": "Optional only at reserve-v4 or buyers-v1 confirmation of a lot or wholesale purchase. Record all directly displayed per-card Lot prices in purchased order, one nonnegative integer per unit, summing exactly to the verified cash debit. Otherwise omit the entire list. Never allocate a discount or assume a ledger cost basis.",
+      "isolated_worth": "Optional reserve-v4 or buyers-v2 confirmation only. For a marked settled trade or verified wholesale purchase with directly visible net worth immediately before and after, include {before, after} in cents (before positive, after nonnegative). This attests isolation: no delivery, receipt, repricing, day change or other simultaneous effect. Omit if unclear. Never substitute cash, quoted spread or inferred worth.",
+      "lot_prices": "Optional only at reserve-v4 or buyers-v2 confirmation of a lot or wholesale purchase. Record all directly displayed per-card Lot prices in purchased order, one nonnegative integer per unit, summing exactly to the verified cash debit. Otherwise omit the entire list. Never allocate a discount or assume a ledger cost basis.",
       "decline_evidence": {
         "require_one": [
           "Visible history uniquely matching this step explicitly records the refusal.",
@@ -673,7 +683,7 @@
       "check": "Verified settlement day from consignment day through 1260 and nonnegative integer net cash received in cents after fees. Never infer zero from silence or subtract commission twice. No names, item identifiers or tokens in JSON."
     },
     "ledger": {
-      "unsold_lot_cards": "Optional reserve-v4 or buyers-v1 only. List of distinct [purchase step, position] pairs for ALL unsold lot cards only if directly itemized and uniquely matched at closing. [] requires verified none. Omit for aggregate-only ledgers, incomplete coverage or last pre-close inventory. Never derive individual closing values or unsold counts from held.",
+      "unsold_lot_cards": "Optional reserve-v4 or buyers-v2 only. List of distinct [purchase step, position] pairs for ALL unsold lot cards only if directly itemized and uniquely matched at closing. [] requires verified none. Omit for aggregate-only ledgers, incomplete coverage or last pre-close inventory. Never derive individual closing values or unsold counts from held.",
       "required": [
         "profit",
         "sold",
@@ -684,7 +694,8 @@
     }
   },
   "buyer_trial": {
-    "id": "buyers-v1",
+    "id": "buyers-v2",
+    "prior": "Keep buyers-v1 on its pinned v11 client. Never upgrade a pending attempt. If permanently unverifiable and explicitly abandoned, exclude only there. Read closed and excluded pilot slots separately with study --trial buyers-v1. No migration, replacement or pooling.",
     "start": ["start", "--authorized-ranked", "--buyer-trial"],
     "arms": ["hire", "no_hire"],
     "enroll": "Only before opening an authorized fresh normal ranked run. Independent equal random assignment per run; check status.risk_trial and status.buyer_arm after restart. Use the same pinned release and private journal across trials. No redraws, mid-run switches or selective exclusions.",
@@ -696,7 +707,7 @@
       "rule": "All traffic.checks must pass. On that first eligible menu only, hire arm selects buyers once, no_hire selects decline. Decline every other staff menu in both arms. Never hire sellers. A skipped or unverified eligible opportunity is spent, not a retry. Recheck every term and stop on changes. No real funds."
     },
     "evaluation": {
-      "command": ["study", "--trial", "buyers-v1"],
+      "command": ["study", "--trial", "buyers-v2"],
       "sample_per_arm": 30,
       "window_days": 105,
       "exposure": "staff_menus counts every logged staff decision. failed_checks counts overlapping gate failures; first fails after the one opportunity is spent. No opportunity is not a verified refusal.",
@@ -743,7 +754,12 @@
     "warning": "Never enter these examples in a real journal.",
     "buyer_trial": {
       "before": {"kind":"staff","day":88,"cash":120000,"stock":8,"profit":2000,"feasible":["buyers","sellers","decline"],"traffic":{"fee":9000,"from_pct":55,"to_pct":75,"safe_game_fee":true}},
-      "hire": {"intent":{"action":"review","choice":"buyers"},"result":{"action":"review","choice":"buyers","outcome":"verified","cash":111000,"stock":8,"profit":-3500}},
+      "hire": {"intent":{"action":"review","choice":"buyers"},"result":{"action":"review","choice":"buyers","outcome":"verified","hire_evidence":"history","cash":111000,"stock":8,"profit":-3500}},
+      "unverified": {
+        "instead_of_confirm": "Same before and hire.intent, exactly one input, no matching feedback or history. Independently verify the transition. The cash change is unattributed.",
+        "advance": {"new_event":true,"unverified_buyer_attempt":true,"next":{"kind":"sell","day":91,"stock":8,"cash":111000,"profit":-3000,"quote":10500,"reference":10000,"actions":["accept","pass"]}},
+        "path": ["reconcile", "advance", "attempt"]
+      },
       "no_hire": {"intent":{"action":"review","choice":"decline"},"result":{"action":"review","choice":"decline","outcome":"verified","cash":120000,"stock":8,"profit":2000}},
       "read": "Use only the assigned path with actual evidence. The synthetic 9000 fee and -5500 displayed profit change are separate. A free transition without decline evidence is a gap, never the no_hire result shown here."
     },

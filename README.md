@@ -63,7 +63,7 @@ access can fabricate records. Git authorship is not anonymous.
 
 ## Recovering a pending decision
 
-For a new decision under protocol v11, call `python3 -m iterloop attempt TOKEN`
+For a new decision under protocol v12, call `python3 -m iterloop attempt TOKEN`
 **once before** any UI input, using the token just returned by `advise` or `advance`.
 Send only the intended action on stdin, e.g. `{"action":"accept"}` or
 `{"action":"review","choice":"hold"}`. The local marker records intent,
@@ -84,7 +84,8 @@ retry, refresh, choose another action or assume the click failed.
    `confirm TOKEN` once with the observed result. A closing ledger alone
    cannot establish an earlier action. Never substitute a pass, a zero
    delta or a calculated result to clear the token.
-3. If still uncertain, leave the step pending and stop. No further advice
+3. Unless the free refusal below or the [buyer gap](#unverified-buyer-attempt)
+   applies, leave an uncertain step pending and stop. No further advice
    or finish is possible while pending. Only if permanently unverifiable
    and explicitly abandoning the local record, use
    `python3 -m iterloop exclude RUN` with the matched run ID. This archives
@@ -105,7 +106,7 @@ in `python3 -m iterloop instructions` for separate recovery paths.
 
 ### A new decision is visible, but the last choice is unverified
 
-Only a marked **free menu refusal** listed in
+For the free path, only a marked **free menu refusal** listed in
 `inputs.advance.allowed_marked_choices` can use this path:
 
 | Menu | Refusal code |
@@ -287,7 +288,7 @@ that more buyers will appear.
 For each explicitly authorized fresh ranked run, before opening, use
 `python3 -m iterloop start --authorized-ranked --buyer-trial`. Do **not**
 add `--risk-trial`. Keep the same release and private journal across runs.
-Check `status.risk_trial` = `buyers-v1` and `status.buyer_arm` = `hire`
+Check `status.risk_trial` = `buyers-v2` and `status.buyer_arm` = `hire`
 or `no_hire`. Assignment is an independent 50/50 draw per run, not
 alternation. Never redraw, switch versions or start again after a loss.
 Both arms inherit the reserve-v4 rules below with **direct-v1** thin buys,
@@ -314,14 +315,45 @@ with sufficient free cash after known commitments. **Never use real money.**
    select `decline`, including all later staff offers. No sellers. Recheck
    the UI and mark the intended choice before acting. A skipped eligible
    menu consumes the opportunity even if the decline cannot be verified.
-3. Require explicit matching feedback, unchanged stock and the exact fee
-   debit for a hire; a debit alone is insufficient. A confirmed decline
-   requires explicit evidence and no movement. Only a marked free decline
-   can use [gap recovery](#recovering-a-pending-decision). Never replay.
-   See `synthetic_only.buyer_trial` in `instructions` for both paths.
+3. Confirm a hire only with immediate totals, unchanged stock, exact debit
+   and `hire_evidence`: `history` for a matching hire record or `feedback`
+   for explicit confirmation of this hire. A confirmed decline requires
+   explicit evidence and no movement. For an unverified free decline see
+   [gap recovery](#recovering-a-pending-decision). Never replay.
+
+### Unverified buyer attempt
+
+**New buyers-v2 runs only.** Keep buyers-v1 on its pinned v11 client,
+including any pending step. Use `study --trial buyers-v1` for the original
+pilot; exclusions still consume slots. Never reassign, migrate or pool runs.
+
+Check `status`. Only in the hire arm after one marked, eligible
+`review/buyers` input, with no explicit outcome, use the separate
+`inputs.advance.buyer_attempt` path if **all** conditions hold. The menu
+is gone, the next decision is a distinct single-card bid on a later day
+in the same run, stock is unchanged and game cash is exactly $90 lower.
+No intervening action, delivery, receipt, other known movement or contrary
+evidence. Otherwise stop pending. Never infer a click from the marker.
+
+Use `python3 -m iterloop advance TOKEN` with the old token and the actual
+next observation. Synthetic example after day 88 with $1,200 and eight cards:
+
+```json
+{"new_event":true,"unverified_buyer_attempt":true,
+ "next":{"kind":"sell","day":91,"stock":8,"cash":111000,"profit":-3000,
+         "quote":10500,"reference":10000,"actions":["accept","pass"]}}
+```
+
+The private gap records an `unattributed_cash_change`, **not** a fee.
+Actual choice, fee paid and immediate profit change stay unknown. The
+opportunity is spent. Do not confirm, replay or hire again. Only the
+returned fresh token applies to the new decision; do not advise again.
+On error or lost response check local status and stop. No policy credit.
+
+### Buyer study
 
 Finish with the actual ledger, without `--all-decisions`. Between runs,
-use `python3 -m iterloop study --trial buyers-v1`. Examine both cohorts
+use `python3 -m iterloop study --trial buyers-v2`. Examine both cohorts
 by **original assignment**. The first 30 assigned slots per arm include
 no-opportunity runs and losses. Exclusions block a complete sample, not
 replacement slots. Each arm shows its mean closing profit only with all
@@ -392,7 +424,7 @@ and stock. Never replay or infer links from adjacency. See
 New trials use `reserve-v4`. Finish active runs on their original client.
 Use `python3 -m iterloop study --trial reserve-v3` (or `reserve-v1`, `reserve-v2`)
 for earlier arms. Each version has its own fixed sample; do not pool them.
-`observed` describes thin offers across closed v4 runs except buyers-v1, including partial
+`observed` describes thin offers across closed v4 runs except both buyer trials, including partial
 ones, by side, visible category and actual action. It does not recover
 missing historical links. The prospective `arms` use at most the **first**
 qualifying buy per trial run to avoid treating repeated choices as independent.
@@ -469,7 +501,7 @@ profit, cost basis or closing value to individual cards. No strategy credit.
 
 ### Unidentified wholesale pair
 
-In `reserve-v4` or `buyers-v1`, if **Best two only** names no cards, use every
+In `reserve-v4` or `buyers-v2`, if **Best two only** names no cards, use every
 visible individual reference from the same lot. Confirm the pair consists
 of two of those cards. Include repeats, not identifiers. Supply the exact
 displayed price and count for each enabled purchase, even when the trial
