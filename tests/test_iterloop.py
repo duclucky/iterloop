@@ -89,6 +89,59 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(OFFER, recommend(OFFER, BASE, board.aggregate([])), dict(BOUGHT, choice="hold"))
 
+    def test_bundle_menus_compare_totals_and_verify_actual_quantity(self):
+        for kind, codes, change in (("wholesale", ["lot", "best_two", "decline"], 1),
+                                    ("full_set", ["all", "half", "keep"], -1)):
+            first, second, skip = codes
+            offers = {first: dict(quantity=7, quote=30000, reference=30000 + change * 500),
+                      second: dict(quantity=2 if change == 1 else 3, quote=16000,
+                                   reference=16000 + change * 1000)}
+            state = dict(day=10, stock=8, cash=40000, kind=kind, profit=0, feasible=codes)
+            snap = board.aggregate([])
+            self.assertNotIn("suggested_choice", recommend(state, BASE, snap))
+            state["offers"] = offers
+            advice = recommend(state, BASE, snap)
+            self.assertEqual(advice["suggested_choice"], second)
+            result = dict(action="review", outcome="verified", choice=second, profit=0,
+                          cash=40000 - change * 16000, stock=8 + change * offers[second]["quantity"])
+            self.assertTrue(verify(state, advice, result)["followed"])
+            with self.assertRaises(ValueError):
+                verify(state, advice, dict(result, stock=8))
+            with self.assertRaises(ValueError):
+                verify(state, advice, dict(result, cash=40000))
+            self.assertFalse(verify(state, advice, dict(result, choice=skip, stock=8, cash=40000))["followed"])
+            offers[first]["reference"] = 30000 + change * 1000
+            self.assertNotIn("suggested_choice", recommend(state, BASE, snap))
+            offers[first]["reference"] = 30000
+            offers[second]["reference"] = 16000
+            self.assertEqual(recommend(state, BASE, snap)["suggested_choice"], skip)
+            del offers[first]
+            with self.assertRaises(ValueError):
+                recommend(state, BASE, snap)
+
+    def test_unaffordable_and_inconsistent_bundles(self):
+        state = dict(day=1, cash=500, profit=0, stock=1, kind="wholesale",
+                     feasible=["best_two", "decline"],
+                     offers={"best_two": dict(quantity=2, quote=600, reference=700)})
+        self.assertEqual(recommend(state, BASE, board.aggregate([]))["suggested_choice"], "decline")
+        for offer in (dict(quantity=1), dict(quote=True), dict(reference=0), dict(name="unexpected")):
+            bad = dict(state, offers={"best_two": {**state["offers"]["best_two"], **offer}})
+            with self.assertRaises(ValueError):
+                recommend(bad, BASE, board.aggregate([]))
+        with self.assertRaises(ValueError):
+            recommend(dict(state, kind="full_set", feasible=["half", "keep"],
+                           offers={"half": state["offers"]["best_two"]}), BASE, board.aggregate([]))
+
+    def test_categories_never_change_bargaining_defaults(self):
+        for customer in ("student", "collector", "old_collector", "dealer", "unknown"):
+            self.assertEqual(self.action(BASE, customer_type=customer), "accept")
+            self.assertEqual(self.action(TRIAL, customer_type=customer), "haggle")
+        for label in ("free text", "investor", 2, False, []):
+            with self.assertRaises(ValueError):
+                self.action(customer_type=label)
+        with self.assertRaises(ValueError):
+            self.action(kind="lot", customer_type="collector", actions=["accept", "pass"])
+
 
 class LearningTests(unittest.TestCase):
     def test_partial_and_legacy_scores_never_enter_policy_or_context(self):
@@ -199,7 +252,7 @@ def event_row(i, choice, profit, arm=None, exposed=True):
     record = row(i, profit=profit)
     record["contexts"]["auction"] = dict(record["contexts"]["opening"], choices={choice: 1})
     if arm:
-        record.update(schema=board.SCHEMA,
+        record.update(schema=board.V3,
                       experiment=dict(rule=RULE.copy(), arm=arm, exposures=int(exposed),
                                       matches=int(exposed and choice == "hold")))
     return record
@@ -476,6 +529,102 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(snapshot["evidence"]["eligible"], 1)
         self.assertEqual(snapshot["by_kind"]["investor"][run["policy"]]["choices"],
                          {"decline": 1})
+
+    def test_outcomes_grouped_by_side_category_and_policy(self):
+        with journal.journal(self.home) as db, patch("iterloop.board.assign", return_value=TRIAL):
+            start = journal.start(db, self.shared)
+            step = journal.advise(db, dict(day=1, kind="opening", cash=50000, stock=2, profit=0))
+            journal.confirm(db, step["pending"], dict(HELD, choice="start"))
+            for state, outcome in ((dict(OFFER, customer_type="dealer"), "retained"),
+                                   (OFFER, "improved"),
+                                   (dict(OFFER, kind="sell", customer_type="dealer",
+                                         quote=10500, day=700), "walked")):
+                step = journal.advise(db, state)
+                journal.confirm(db, step["pending"], dict(action="haggle", outcome=outcome,
+                                                           cash=50000, stock=2, profit=0))
+            journal.finish(db, self.shared, start["run"], CLOSE, all_decisions=True)
+        rows = board.read_board(self.shared)
+        snap = board.aggregate(rows)
+        buy = snap["by_kind"]["buy"][TRIAL]["customers"]
+        self.assertEqual(buy["dealer"]["retained"], 1)
+        self.assertEqual(buy["unknown"]["improved"], 1)
+        advice = recommend(state, BASE, snap)
+        self.assertEqual(advice["action"], "accept")
+        self.assertEqual(advice["negotiations"][TRIAL],
+                         dict(improved=0, retained=0, walked=1, walked_edge=500))
+        rows[0]["contexts"]["buy"]["customers"]["dealer"]["retained"] = 2
+        with self.assertRaises(ValueError):
+            board.aggregate(rows)
+
+    def test_receipt_links_once_across_restarts_and_intervening_steps(self):
+        run = self.cli("start", "--authorized-ranked")["run"]
+        original = self.cli("advise", data=EVENT)["pending"]
+        self.cli("confirm", original, data=dict(HELD, delayed=True), fail=True)
+        self.cli("receipt", original, data=dict(day=110, net=10), fail=True)
+        delayed = dict(HELD, choice="auction", delayed=True)
+        self.assertEqual(self.cli("confirm", original, data=delayed)["receipt_token"], original)
+        other = self.cli("advise", data=dict(EVENT, day=108))["pending"]
+        self.cli("confirm", other, data=HELD)
+        self.assertEqual(self.cli("status")["awaiting_receipts"],
+                         [dict(day=100, token=original, step=1)])
+        for token, data in ((other, dict(day=110, net=10)), (original, dict(day=99, net=10)),
+                            (original, dict(day=110, net=-1)), (original, dict(day=110, net=True)),
+                            (original, dict(day=110, net=10, note="text"))):
+            self.cli("receipt", token, data=data, fail=True)
+        receipt = dict(day=111, net=5000)
+        self.assertEqual(self.cli("receipt", original, data=receipt)["step"], 1)
+        self.cli("receipt", original, data=receipt, fail=True)
+        self.assertEqual(self.cli("status")["awaiting_receipts"], [])
+        result = self.cli("finish", run, "--closed-ranked", data=CLOSE)
+        self.assertEqual(result["profit"], CLOSE["profit"])
+        stats = result["contexts"]["auction"]
+        self.assertEqual((stats["delayed"], stats["received"], stats["net"]), (1, 1, 5000))
+        self.assertEqual((stats["delta"], stats["seen"]), (0, 2))
+        record, = board.read_board(self.shared)
+        self.assertNotIn(original, board.encode(record))
+        self.cli("receipt", original, data=receipt, fail=True)
+        record["contexts"]["auction"]["received"] = 2
+        with self.assertRaises(ValueError):
+            board.validate(record)
+
+    def test_unresolved_auction_blocks_learning_not_publication(self):
+        for resolved in (False, True):
+            with journal.journal(self.home) as db:
+                run = journal.start(db, self.shared)
+                for state, result in (
+                    (dict(day=1, kind="opening", cash=50000, stock=2, profit=0), dict(HELD, choice="start")),
+                    (dict(OFFER, actions=["accept", "pass"]), BOUGHT),
+                    (EVENT, dict(HELD, choice="auction", delayed=True)),
+                ):
+                    token = journal.advise(db, state)["pending"]
+                    journal.confirm(db, token, result)
+                if resolved:
+                    journal.receipt(db, token, dict(day=200, net=0))
+                step = journal.advise(db, dict(OFFER, day=700, actions=["accept", "pass"]))
+                journal.confirm(db, step["pending"], BOUGHT)
+                result = journal.finish(db, self.shared, run["run"], CLOSE, all_decisions=True)
+                self.assertEqual(result["eligible_for_policy"], resolved)
+        snap = board.aggregate(board.read_board(self.shared))
+        self.assertEqual((snap["evidence"]["eligible"], snap["evidence"]["partial"]), (1, 1))
+
+    def test_v3_journal_publishes_v3_and_rejects_new_inputs_before_reserving(self):
+        with journal.journal(self.home) as db:
+            run = journal.start(db, self.shared)
+            snap = dict(run["board"], schema=board.V3)
+            del snap["by_kind"]["wholesale"], snap["by_kind"]["full_set"]
+            db.execute("UPDATE runs SET snapshot=?", (board.encode(snap),))
+            for state in (dict(OFFER, customer_type="student"),
+                          dict(day=1, cash=10, stock=1, profit=0, kind="full_set")):
+                with self.assertRaises(ValueError):
+                    journal.advise(db, state)
+            token = journal.advise(db, EVENT)["pending"]
+            with self.assertRaises(ValueError):
+                journal.confirm(db, token, dict(HELD, choice="auction", delayed=True))
+            journal.confirm(db, token, HELD)
+            journal.finish(db, self.shared, run["run"], CLOSE)
+        record, = board.read_board(self.shared)
+        self.assertEqual(record["schema"], board.V3)
+        self.assertNotIn("delayed", record["contexts"]["auction"])
 
     def test_new_agent_sees_updates_but_active_snapshot_is_pinned(self):
         with journal.journal(self.home) as db:

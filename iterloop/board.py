@@ -12,14 +12,16 @@ from tempfile import NamedTemporaryFile
 from uuid import UUID
 
 from .policy import BASE, TRIAL, POLICIES, KINDS, REVIEW, CHOICES, TARGET, LIMIT
-from .policy import EVENT_RULES, event_exposed, fields, integer, require, rule
+from .policy import BUNDLES, CUSTOMERS, EVENT_RULES, event_exposed, fields, integer, require, rule
 
 LEGACY = "ranked-normal-v1"
 V2 = "ranked-normal-v2"
-SCHEMA = "ranked-normal-v3"
+V3 = "ranked-normal-v3"
+SCHEMA = "ranked-normal-v4"
 EVENTS = KINDS + tuple(REVIEW)
 MIN_RUNS = 30
 MIN_EXPOSED = 15
+OUTCOMES = ("improved", "retained", "walked")
 
 
 def encode(data):
@@ -38,7 +40,8 @@ def evidence(row):
     if row["schema"] == LEGACY:
         return "legacy"
     coverage = row["coverage"]
-    if not all(coverage.values()):
+    auction = row["contexts"].get("auction", {})
+    if not all(coverage.values()) or auction.get("delayed") != auction.get("received"):
         return "partial"
     return "eligible" if row["followed"] else "deviation"
 
@@ -70,14 +73,29 @@ def validate_experiment(row):
         require(matches == n, "candidate not followed")
 
 
+def validate_customers(stats):
+    customers = stats["customers"]
+    require(type(customers) is dict and customers.keys() <= set(CUSTOMERS),
+            "invalid customer category")
+    totals = Counter()
+    for counts in customers.values():
+        fields(counts, OUTCOMES + ("walked_edge",))
+        for key in OUTCOMES:
+            integer(counts[key], 0, stats[key])
+        require(sum(counts[key] for key in OUTCOMES) > 0, "empty negotiation counts")
+        integer(counts["walked_edge"], 0, LIMIT * counts["walked"])
+        totals.update(counts)
+    require(all(totals[k] == stats[k] for k in OUTCOMES), "inconsistent negotiation counts")
+
+
 def validate(row):
-    require(type(row) is dict and row.get("schema") in (LEGACY, V2, SCHEMA),
+    require(type(row) is dict and row.get("schema") in (LEGACY, V2, V3, SCHEMA),
             "wrong source or version")
     legacy = row["schema"] == LEGACY
     keys = ("schema", "run", "policy", "profit", "followed", "contexts")
     if not legacy:
         keys += ("coverage",)
-    if row["schema"] == SCHEMA:
+    if row["schema"] in (V3, SCHEMA):
         keys += ("experiment",)
     fields(row, keys)
     require(type(row["run"]) is str and len(row["run"]) == 32, "invalid run id")
@@ -90,7 +108,14 @@ def validate(row):
     require(type(contexts) is dict and contexts and contexts.keys() <= set(EVENTS),
             "invalid context")
     for kind, stats in contexts.items():
+        require(kind not in BUNDLES or row["schema"] == SCHEMA, "wrong bundle schema")
         keys = ("seen", "triggers", "improved", "retained", "walked", "delta")
+        customers = row["schema"] == SCHEMA and kind in ("buy", "sell")
+        if customers:
+            keys += ("customers",)
+        auction = row["schema"] == SCHEMA and kind == "auction"
+        if auction:
+            keys += ("delayed", "received", "net")
         manual = not legacy and kind in REVIEW
         fields(stats, keys + ("choices",) if manual else keys)
         integer(stats["seen"], 1, 100_000)
@@ -101,13 +126,19 @@ def validate(row):
             for count in choices.values():
                 integer(count, 1, stats["seen"])
             require(sum(choices.values()) == stats["seen"], "incorrect choice count")
+            if auction:
+                integer(stats["delayed"], 0, choices.get("auction", 0))
+                integer(stats["received"], 0, stats["delayed"])
+                integer(stats["net"], 0, stats["received"] * LIMIT)
         integer(stats["triggers"], 0, stats["seen"] if kind in ("buy", "sell") else 0)
-        for name in ("improved", "retained", "walked"):
+        for name in OUTCOMES:
             integer(stats[name], 0, stats["seen"])
+        if customers:
+            validate_customers(stats)
         counters = stats["improved"] + stats["retained"] + stats["walked"]
         require(counters <= stats["seen"], "too many counters")
         integer(stats["delta"], -2 * LIMIT * stats["seen"], 2 * LIMIT * stats["seen"])
-    if row["schema"] == SCHEMA:
+    if row["schema"] in (V3, SCHEMA):
         validate_experiment(row)
     if row["followed"]:
         trial = row.get("experiment")
@@ -145,10 +176,24 @@ def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA, as
         stats = contexts.setdefault(kind, dict(seen=0, triggers=0, improved=0,
                                                retained=0, walked=0, delta=0))
         stats["seen"] += 1
+        if kind in ("buy", "sell") and schema == SCHEMA:
+            customers = stats.setdefault("customers", {})
+            if entry["after"]["action"] == "haggle":
+                label = entry["before"].get("customer_type", "unknown")
+                counts = customers.setdefault(label, dict(improved=0, retained=0, walked=0,
+                                                          walked_edge=0))
+                outcome = entry["after"]["outcome"]
+                counts[outcome] += 1
+                if outcome == "walked" and entry["advice"]["trigger"]:
+                    counts["walked_edge"] += entry["advice"]["edge_cents"]
         if kind in REVIEW and schema != LEGACY:
             counts = stats.setdefault("choices", {})
             choice = entry["after"]["choice"]
             counts[choice] = counts.get(choice, 0) + 1
+            if kind == "auction" and schema == SCHEMA:
+                stats["delayed"] = stats.get("delayed", 0) + int(entry["after"].get("delayed", False))
+                stats["received"] = stats.get("received", 0) + int("receipt" in entry)
+                stats["net"] = stats.get("net", 0) + entry.get("receipt", {}).get("net", 0)
         stats["triggers"] += int(entry["advice"]["trigger"])
         if trial and kind == trial["rule"]["kind"]:
             target = trial["rule"]["choice"]
@@ -168,7 +213,7 @@ def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA, as
                followed=followed, contexts=contexts)
     if schema != LEGACY:
         row["coverage"] = coverage
-    if schema == SCHEMA:
+    if schema in (V3, SCHEMA):
         row["experiment"] = trial
     validate(row)
     return row
@@ -355,14 +400,21 @@ def aggregate(rows):
         for kind in EVENTS:
             totals = Counter()
             choices = Counter()
+            customers = {}
             for row in group:
                 stats = row["contexts"].get(kind, {}).copy()
                 choices.update(stats.pop("choices", {}))
+                for label, outcomes in stats.pop("customers", {}).items():
+                    customers.setdefault(label, Counter()).update(outcomes)
                 totals.update(stats)
             if totals:
                 contexts[kind][policy] = dict(totals)
                 if choices:
                     contexts[kind][policy]["choices"] = dict(choices)
+                if customers:
+                    contexts[kind][policy]["customers"] = {
+                        label: dict(counts) for label, counts in customers.items()
+                    }
     return {
         "schema": SCHEMA,
         "candidates": discover(groups, experiments),

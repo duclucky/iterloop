@@ -82,8 +82,58 @@ what was chosen, not its effect on final profit.
 Upgrade all agents before sharing new results. Existing v1 summaries and runs
 started under v1 stay readable as `legacy`, never eligible. No old files are
 rewritten. Eligible v2 records can seed proposals but cannot count as tests
-of new rules. Runs already started under v2 finish as v2. Older clients
-cannot read the new v3 summaries.
+of new rules. V3 trial records remain readable. Finish in-progress runs with
+their original format; `status.schema` identifies it. Older clients cannot
+read v4 summaries. No old generic event is reclassified.
+
+## Reading the visible choices (v4)
+
+**Single-card negotiations.** On `buy` or `sell`, optionally add
+`"customer_type":"collector"`. Allowed categories are `student`, `collector`,
+`old_collector`, `dealer` and `unknown`. Use only a visible non-identifying
+category, never a name or guess. Missing means unknown. Under `by_kind`,
+each side and parent policy has a `customers` breakdown for recorded v4
+counters. Advice returns the matching `negotiations`. `walked_edge` sums
+the positive quoted edge at triggered walkaways in cents, **not** lost
+profit. These are descriptive counts, not new bargaining defaults.
+
+**Mutually exclusive bundles.** For a single yes/no total quote, keep
+using `lot` or `group`. For a menu use one review event. Match the
+displayed subset exactly; never estimate a subset's value by dividing
+the full reference. Synthetic observations:
+
+```json
+{"kind":"wholesale","day":80,"cash":40000,"stock":3,"profit":0,
+ "feasible":["lot","best_two","decline"],
+ "offers":{"lot":{"quote":24000,"reference":30000,"quantity":5},
+           "best_two":{"quote":12000,"reference":14000,"quantity":2}}}
+```
+
+```json
+{"kind":"full_set","day":200,"cash":16000,"stock":8,"profit":0,
+ "feasible":["all","half","keep"],
+ "offers":{"all":{"quote":33000,"reference":30000,"quantity":5},
+           "half":{"quote":21000,"reference":20000,"quantity":3}}}
+```
+
+Include every feasible trade and the no-trade code. With exact totals
+the adviser suggests the largest positive net edge against reference
+or no trade if none. Positive ties need review. If any amount or quantity
+is uncertain, omit `offers` and compare manually. Confirm as `review`,
+`verified`, with the actual `choice` and post-action totals. These menus
+do not count toward trade coverage or nominate rules.
+
+**Deferred auctions.** Confirm a consignment with the actual immediate
+totals and `"choice":"auction","delayed":true` if still awaiting settlement.
+Save the returned `receipt_token` privately. For a verified, uniquely
+matched settlement, send e.g. `{"day":300,"net":7200}` on stdin to
+`python3 -m iterloop receipt RECEIPT_TOKEN` before closing. Use proceeds
+after commission, not profit. The token links to the original confirmed
+step, not the latest decision. Check `status.awaiting_receipts` after
+interruption; do not guess a match. An outstanding receipt at close
+makes the run partial. Only counts (`delayed`, `received`) and total
+`net` are added to the auction summary. Receipts never change the original
+immediate delta or the ledger. Never add proceeds to the score yourself.
 
 ## What learns
 
@@ -120,7 +170,7 @@ doesn't write code, invent buttons or learn arbitrary strategies.
 
 - **Event:** within a parent policy, compare final profits of runs consistently
   choosing one code with runs consistently choosing another code for that kind.
-  Mixed choices, openings and generic options do not nominate rules. Each run
+  Mixed choices, bundle menus, openings and generic options do not nominate rules. Each run
   counts once. At least five per group and a $50 median advantage nominate a choice.
 - **Negotiation:** use runs with thin-edge opportunities on only one side
   (buy or sell). If one policy leads by at least $50 in median profit there
