@@ -51,7 +51,7 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
    `seen` là số lượt cùng loại, `delta` là tổng thay đổi lãi tức thì, không phải
    lợi nhuận cuối hay quan hệ nhân quả. `{}` là chưa có dữ liệu. Lợi thế khi mua
    = giá sổ − tiền chi; khi bán = tiền nhận − giá sổ. Kiểm tra lại thẻ, giá và
-   nút. Với quy trình v6, trước khi bấm, gửi hành động dự định vào
+   nút. Với quy trình v7, trước khi bấm, gửi hành động dự định vào
    `python3 -m iterloop attempt TOKEN` (ví dụ `{"action":"accept"}` hoặc
    `{"action":"review","choice":"hold"}`). Chỉ bấm **một lần** ngay sau khi
    ghi thành công, nếu không bị gián đoạn. `shadow` chỉ để đối chiếu. Nếu cần đổi quyết định,
@@ -92,6 +92,10 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
 ## Khi gặp sự kiện
 
 - `wholesale`: lấy cả lô = `lot`, hai thẻ tốt nhất = `best_two`, từ chối = `decline`.
+  Riêng `reserve-v2`, khi chưa rõ hai thẻ nào, có thể dùng
+  [toàn bộ giá tham chiếu](README.md#unidentified-wholesale-pair) và giá chào
+  chính xác để so sánh mọi cặp. Không suy từ phần trăm hay coi chênh lệch
+  là lãi. Thiếu dữ liệu hoặc không xác định được phương án tốt hơn thì tự xét.
 - `full_set`: bán hết bộ = `all`, bán phần được chỉ định = `half`, giữ = `keep`.
   Chỉ thêm `offers` khi biết giá ròng, giá sổ và số thẻ chính xác của từng gói
   khả thi. Không chia đôi theo suy đoán. Xem [ví dụ](README.md#reading-the-visible-choices-v4).
@@ -205,3 +209,5 @@ không quá 8%. Giá mới chưa phải giao dịch: nối đúng đề nghị c
 Xem [quy trình](README.md#optional-risk-trial-and-verified-executions).
 Giữa các ván, `python3 -m iterloop study` đo giao dịch, không chấm chiến
 thuật. Ván thử luôn là `partial`, không dùng `--all-decisions`.
+Ván mới dùng `reserve-v2`. Xem nhóm thử trước bằng `study --trial reserve-v1`,
+không gộp mẫu giữa hai phiên bản.

@@ -1,5 +1,6 @@
 """Synthetic private journals only."""
 
+from itertools import combinations, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -7,12 +8,13 @@ from unittest.mock import patch
 
 from iterloop import board, journal, study
 from iterloop.__main__ import execute, parser
-from iterloop.policy import BASE, RISK, TRIAL, recommend
+from iterloop.policy import BASE, RISK, RISK_V1, TRIAL, recommend
 
 
 PROTOCOL = board.parse((Path(__file__).resolve().parents[1] / "iterloop/agent.json").read_bytes())
 EXAMPLES = PROTOCOL["synthetic_only"]["risk_trial"]
 COUNTER = EXAMPLES["counter"]
+PAIR = EXAMPLES["unidentified_pair"]
 LEDGER = dict(profit=1000, sold=750, held=250, other=0)
 
 
@@ -42,6 +44,60 @@ class RiskTests(unittest.TestCase):
                    actions=["accept", "pass"])
         self.assertEqual(self.advice(lot)["action"], "pass")
         self.assertEqual(self.advice(dict(lot, quote=75))["action"], "accept")
+
+    def test_wholesale_prices_do_not_identify_a_pair(self):
+        state = PAIR["before"]
+        for policy in (BASE, TRIAL):
+            advice = recommend(state, policy, dict(board.aggregate([]), risk_trial=RISK))
+            self.assertEqual(advice["action"], "review")
+            self.assertEqual(advice["suggested_choice"], PAIR["expect_choice"])
+            self.assertEqual(advice["quoted_spreads"], PAIR["expect_spreads"])
+        self.assertEqual(self.advice(dict(state, cash=14080))["suggested_choice"], "lot")
+        self.assertEqual(self.advice(dict(state, cash=14079))["suggested_choice"], "best_two")
+        self.assertEqual(self.advice(dict(state, cash=7919))["suggested_choice"], "decline")
+        self.assertNotIn("suggested_choice", self.advice({k: v for k, v in state.items()
+                                                         if k not in ("pool_references", "offers")}))
+        for trial in (None, RISK_V1):
+            with self.assertRaises(ValueError):
+                recommend(state, BASE, dict(board.aggregate([]), risk_trial=trial))
+        old = dict(board.aggregate([]), risk_trial=RISK_V1)
+        self.assertEqual(recommend(EXAMPLES["wholesale"], BASE, old)["suggested_choice"], "best_two")
+        self.assertNotIn("suggested_choice", recommend(EXAMPLES["authentication"], BASE, old))
+
+    def test_bounds_match_every_possible_pair_including_ties_and_repeats(self):
+        for refs, cash, lot, pair in product(([5, 3, 7, 5], [4, 4, 4, 4], [8, 2, 1]),
+                                            (12, 20, 40), (7, 9, 12, 15, 21), (3, 6, 7, 9, 14)):
+            offers = dict(lot=dict(quantity=len(refs), quote=lot), best_two=dict(quantity=2, quote=pair))
+            state = dict(PAIR["before"], pool_references=refs, cash=cash, offers=offers)
+            winners = set()
+            for a, b in combinations(refs, 2):
+                spreads = {}
+                if lot * 4 <= cash * 3:
+                    spreads["lot"] = sum(refs) - lot
+                if pair * 4 <= cash * 3:
+                    spreads["best_two"] = a + b - pair
+                best = max(spreads.values(), default=0)
+                if best <= 0:
+                    winners.add("decline")
+                else:
+                    winners.update(k for k, v in spreads.items() if v == best)
+            expected = winners.pop() if len(winners) == 1 else None
+            self.assertEqual(self.advice(state).get("suggested_choice"), expected, state)
+
+    def test_bounded_wholesale_requires_consistent_inputs(self):
+        state = PAIR["before"]
+        lot, pair = state["offers"]["lot"], state["offers"]["best_two"]
+        for bad in (dict(kind="full_set"), dict(pool_references=[1, 2, 3]),
+                    dict(pool_references=[1, 2, 3, True]), dict(pool_references=[1, 2, 0, 3]),
+                    dict(pool_references=None), dict(offers={"lot": lot}),
+                    dict(feasible=["lot", "best_two"]), dict(offers=dict(lot=lot, best_two=dict(pair, quote=0))),
+                    dict(offers=dict(lot=lot, best_two=dict(pair, reference=3000))),
+                    dict(offers=dict(lot=lot, best_two=dict(pair, quantity=3)))):
+            with self.assertRaises(ValueError):
+                self.advice({**state, **bad})
+        only_pair = dict(state, feasible=["best_two", "decline"], offers={"best_two": pair})
+        self.assertEqual(self.advice(only_pair)["suggested_choice"], "best_two")
+        self.assertNotIn("suggested_choice", self.advice(dict(only_pair, pool_references=[100, 100, 3500, 5000])))
 
     def test_over_budget_options_do_not_require_hypothetical_terms(self):
         card = dict(EXAMPLES["authentication"], cash=10000)
@@ -111,6 +167,39 @@ class StudyTests(unittest.TestCase):
     def direct(self, db):
         self.act(db, COUNTER["before"], {"action": "accept"},
                  dict(COUNTER["settlement"], cash=35400))
+
+    def test_wholesale_spread_is_not_displayed_profit_or_proof_of_purchase(self):
+        with journal.journal(self.home) as db:
+            run = self.start(db, TRIAL)
+            token = journal.advise(db, PAIR["before"])["pending"]
+            journal.attempt(db, token, PAIR["intent"])
+            for bad in (dict(stock=5), dict(cash=5439)):
+                with self.assertRaises(ValueError):
+                    journal.confirm(db, token, {**PAIR["result"], **bad})
+            effect = journal.confirm(db, token, PAIR["result"])
+            self.assertEqual(effect["delta_profit"], PAIR["expect_displayed_delta"])
+            self.assertNotEqual(effect["delta_profit"], PAIR["expect_spreads"]["lot"]["min_spread"])
+            self.assertEqual(journal.finish(db, self.shared, run, LEDGER)["evidence"], "partial")
+            self.assertEqual(study.evaluate(db)["arms"][TRIAL]["scored"], 0)
+            self.assertNotIn("pool_references", board.encode(board.read_board(self.shared)))
+
+    def test_study_separates_pinned_versions(self):
+        with journal.journal(self.home) as db:
+            with patch("iterloop.journal.RISK", RISK_V1), patch("iterloop.journal.secrets.choice", return_value=BASE):
+                old = journal.start(db, self.shared, risk_trial=True)
+            self.assertEqual(journal.status(db)["risk_trial"], RISK_V1)
+            self.direct(db)
+            journal.finish(db, self.shared, old["run"], LEDGER)
+            run = self.start(db, TRIAL)
+            self.counter(db, "walked")
+            journal.finish(db, self.shared, run, LEDGER)
+            new = study.evaluate(db)
+            self.assertEqual(new["trial"], RISK)
+            self.assertEqual((new["arms"][BASE]["assigned"], new["arms"][TRIAL]["assigned"]), (0, 1))
+        with patch.dict("os.environ", ITERLOOP_HOME=str(self.home)):
+            previous = execute(parser().parse_args(["study", "--trial", RISK_V1]))
+            self.assertEqual(previous["trial"], RISK_V1)
+            self.assertEqual((previous["arms"][BASE]["assigned"], previous["arms"][TRIAL]["assigned"]), (1, 0))
 
     def test_study_only_reads_existing_local_journal(self):
         home = self.home / "local #1"

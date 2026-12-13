@@ -1,7 +1,7 @@
 """Local execution measurements. No board writes or policy selection."""
 
 from . import board
-from .policy import BASE, RISK, TRIAL, require
+from .policy import BASE, RISK, RISK_TRIALS, TRIAL, require
 
 SAMPLE = 30
 
@@ -69,7 +69,8 @@ def opportunities(db, run_id):
             yield entry, follow if follow.get("counter_step") == seq else None
 
 
-def evaluate(db):
+def evaluate(db, trial=RISK):
+    require(trial in RISK_TRIALS, "unknown trial")
     require(not db.execute("SELECT 1 FROM runs WHERE state='active'").fetchone(),
             "inspect the study only between runs")
     arms = {p: dict(counts(), assigned=0, no_offer=0, excluded=0, outside_sample=0)
@@ -79,7 +80,7 @@ def evaluate(db):
         snap = board.parse(run["snapshot"])
         if snap.get("schema") != board.SCHEMA:
             continue
-        pilot = snap.get("risk_trial") == RISK
+        pilot = snap.get("risk_trial") == trial
         arm = arms[run["policy"]]
         in_sample = arm["scored"] + arm["unscored"] + arm["excluded"] < SAMPLE
         if pilot:
@@ -118,6 +119,6 @@ def evaluate(db):
     else:
         status = "descriptive_only"
         difference = (arms[TRIAL]["execution_edge"] - arms[BASE]["execution_edge"]) / SAMPLE
-    return dict(trial=RISK, status=status, sample_per_arm=SAMPLE, arms=arms,
+    return dict(trial=trial, status=status, sample_per_arm=SAMPLE, arms=arms,
                 haggle_minus_accept_mean_edge_cents=difference, observed=observed,
                 policy_credit=False, warning="Execution proxies only, not final profit or promotion.")

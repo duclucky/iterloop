@@ -77,7 +77,9 @@ For explicitly authorized **new** experiments only, see the
 Append `--risk-trial` at start, never mid-run. Check `risk_trial` in
 `status`; do not combine with discovery or claim full policy coverage.
 Protect positive bids, preserve bulk liquidity and review unknown
-authentication terms. A better quote is not a settlement. Link the
+authentication terms. For an [unidentified wholesale pair](README.md#unidentified-wholesale-pair)
+use the complete visible pool and exact quotes, never an assumed subset.
+Compare spreads, not predicted profit. A better quote is not a settlement. Link the
 immediate same-card decision with `counter_token` and use a fresh token
 for its own attempt and confirmation. Between runs, `study` measures
 execution only; no result is a proven default.
