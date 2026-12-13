@@ -6,11 +6,13 @@ RISK_V1 = "reserve-v1"
 RISK_V2 = "reserve-v2"
 RISK_V3 = "reserve-v3"
 RISK = "reserve-v4"
-BUYERS = "buyers-v1"
+BUYERS_V1 = "buyers-v1"
+BUYERS = "buyers-v2"
+BUYER_TRIALS = (BUYERS_V1, BUYERS)
 BUYER_ARMS = ("hire", "no_hire")
 BUYER_FEE = 9000
 BUYER_WINDOW = 105
-CAPITAL_TRIALS = (RISK, BUYERS)
+CAPITAL_TRIALS = (RISK, *BUYER_TRIALS)
 EXIT_TRIALS = (RISK_V3, *CAPITAL_TRIALS)
 RISK_TRIALS = (RISK_V1, RISK_V2, *EXIT_TRIALS)
 LATE_START = 841
@@ -262,7 +264,7 @@ def observe(state, *, version=None):
     elif state.get("kind") == "full_set" and "set_menu" in state:
         keys += ("set_menu",)
     risk = version in RISK_TRIALS
-    if version == BUYERS and state.get("kind") == "staff":
+    if version in BUYER_TRIALS and state.get("kind") == "staff":
         require("decline" in state.get("feasible", []), "verify and include the free no-hire option")
         if "traffic" in state:
             keys += ("traffic",)
@@ -386,7 +388,7 @@ def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False):
     trial = snapshot.get("assignment")
     require(not (risk and trial), "cannot mix risk and discovery trials")
     late = snapshot.get("risk_trial") in CAPITAL_TRIALS and state["day"] >= LATE_START
-    buyers = snapshot.get("risk_trial") == BUYERS
+    buyers = snapshot.get("risk_trial") in BUYER_TRIALS
     if buyers:
         require(policy == BASE and snapshot.get("buyer_arm") in BUYER_ARMS, "invalid buyer trial assignment")
     change = None
@@ -495,6 +497,10 @@ def recommend(state, policy, snapshot, *, release_used=False, buyer_used=False):
 def verify(state, decision, result):
     keys = ("action", "outcome", "cash", "stock", "profit")
     manual = state["kind"] in REVIEW
+    if "traffic" in decision and type(result) is dict and result.get("choice") == "buyers":
+        require(result.get("hire_evidence") in ("history", "feedback"),
+                "require matching hire history or explicit feedback; cash alone is not evidence")
+        keys += ("hire_evidence",)
     if state["kind"] == "auction" and type(result) is dict and "delayed" in result:
         require(result["delayed"] is True and result.get("choice") == "auction",
                 "mark delayed only for a confirmed auction awaiting settlement")

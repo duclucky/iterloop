@@ -77,7 +77,7 @@ def parser():
     commands.add_parser("advise", help="read one visible observation as JSON on stdin")
     attempt = commands.add_parser("attempt", help="mark intended action once before any UI input")
     attempt.add_argument("token")
-    advance = commands.add_parser("advance", help="record an unverified free event and advise on a new one")
+    advance = commands.add_parser("advance", help="record a permitted coverage gap and advise on a new event")
     advance.add_argument("token")
     confirm = commands.add_parser("confirm", help="read verified post-action JSON on stdin")
     confirm.add_argument("token")
