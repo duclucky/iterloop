@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import sqlite3
 import sys
 
@@ -57,6 +58,7 @@ def demo():
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m iterloop", description=__doc__)
     commands = cli.add_subparsers(dest="cmd", required=True)
+    commands.add_parser("instructions", help="English JSON agent protocol; no storage access")
     commands.add_parser("demo", help="isolated example, no persistent state")
     commands.add_parser("board", help="latest private aggregate")
     commands.add_parser("status", help="local run, last step and pending token")
@@ -80,6 +82,8 @@ def parser():
 
 
 def execute(args):
+    if args.cmd == "instructions":
+        return board.parse(Path(__file__).with_name("agent.json").read_bytes())
     if args.cmd == "demo":
         return demo()
     home, shared = journal.locations()

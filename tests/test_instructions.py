@@ -1,0 +1,92 @@
+"""Check the public operator contract against the offline CLI."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from iterloop import board, journal, policy
+from iterloop.__main__ import parser
+
+
+class ProtocolTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(__file__).resolve().parents[1]
+        cls.protocol = board.parse((cls.root / "iterloop/agent.json").read_bytes())
+
+    def test_offline_read_from_other_directory_does_not_open_storage(self):
+        with TemporaryDirectory() as tmp:
+            env = dict(os.environ, PYTHONPATH=str(self.root), ITERLOOP_HOME=tmp,
+                       ITERLOOP_BOARD=str(Path(tmp) / "private"))
+            data = subprocess.check_output([sys.executable, "-B", "-m", "iterloop", "instructions"],
+                                           env=env, cwd=tmp)
+            self.assertEqual(json.loads(data), self.protocol)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_all_states_reachable_and_commands_parse(self):
+        workflow = self.protocol["workflow"]
+        states = workflow["states"]
+        commands = self.protocol["cli"]["commands"]
+        cli = parser()
+        for name, spec in commands.items():
+            args = cli.parse_args(spec["argv"])
+            self.assertEqual(args.cmd, "finish" if name == "finish_complete" else name)
+            if "stdin" in spec:
+                self.assertIn(spec["stdin"], self.protocol["inputs"])
+        pending = [workflow["entry"]]
+        seen = set()
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            state = states[name]
+            if "command" in state:
+                self.assertIn(state["command"], commands)
+            if state.get("terminal"):
+                self.assertEqual(name, "stop")
+                continue
+            self.assertTrue(state["next"])
+            pending.extend(edge["to"] for edge in state["next"])
+        self.assertEqual(seen, set(states))
+        self.assertEqual(workflow["entry"], "permission")
+        self.assertEqual(self.protocol["safety"]["default"], "offline_only")
+        self.assertEqual(self.protocol["objective"]["target"], policy.TARGET)
+        self.assertEqual(self.protocol["board_schema"], board.SCHEMA)
+
+    def test_event_and_trade_vocabulary_matches_policy(self):
+        observation = self.protocol["inputs"]["observation"]
+        events = observation["event"]["kinds"]
+        self.assertEqual({kind: tuple(spec["codes"]) for kind, spec in events.items()},
+                         policy.CHOICES)
+        self.assertEqual(set(observation["trade"]["kinds"]), set(policy.KINDS))
+
+    def test_examples_round_trip_in_isolated_journal(self):
+        examples = self.protocol["synthetic_only"]
+        with TemporaryDirectory() as tmp, journal.journal(Path(tmp)) as db:
+            shared = Path(tmp) / "board"
+            shared.mkdir()
+            run = journal.start(db, shared)
+            for kind in ("trade", "event"):
+                example = examples[kind]
+                step = journal.advise(db, example["before"])
+                journal.confirm(db, step["pending"], example["after"])
+            result = journal.finish(db, shared, run["run"], examples["ledger"])
+            self.assertEqual(result["evidence"], "partial")
+
+    def test_ledger_without_observations_archives_empty_journal(self):
+        edges = self.protocol["workflow"]["states"]["observe"]["next"]
+        self.assertEqual(edges[0], {"when": "Closing ledger visible and status.steps == 0",
+                                    "to": "exclude"})
+        with TemporaryDirectory() as tmp, journal.journal(Path(tmp)) as db:
+            shared = Path(tmp) / "board"
+            shared.mkdir()
+            run = journal.start(db, shared)
+            self.assertEqual(journal.status(db)["steps"], 0)
+            journal.exclude(db, run["run"])
+            self.assertFalse(journal.status(db)["active"])
+            self.assertEqual(board.read_board(shared), [])
