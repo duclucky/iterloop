@@ -12,10 +12,11 @@ from tempfile import NamedTemporaryFile
 from uuid import UUID
 
 from .policy import BASE, TRIAL, POLICIES, KINDS, REVIEW, CHOICES, TARGET, LIMIT
-from .policy import fields, integer, require
+from .policy import EVENT_RULES, event_exposed, fields, integer, require, rule
 
 LEGACY = "ranked-normal-v1"
-SCHEMA = "ranked-normal-v2"
+V2 = "ranked-normal-v2"
+SCHEMA = "ranked-normal-v3"
 EVENTS = KINDS + tuple(REVIEW)
 MIN_RUNS = 30
 MIN_EXPOSED = 15
@@ -42,12 +43,43 @@ def evidence(row):
     return "eligible" if row["followed"] else "deviation"
 
 
+def validate_experiment(row):
+    trial = row["experiment"]
+    if trial is None:
+        return
+    fields(trial, ("rule", "arm", "exposures", "matches"))
+    change = trial["rule"]
+    fields(change, ("policy", "kind", "choice"))
+    rule(**change)
+    require(change["policy"] == row["policy"], "wrong parent policy")
+    require(trial["arm"] in ("control", "candidate"), "unknown arm")
+    kind = change["kind"]
+    stats = row["contexts"].get(kind, {})
+    n, matches = trial["exposures"], trial["matches"]
+    integer(n, 0, stats.get("seen", 0))
+    integer(matches, 0, n)
+    if kind in EVENT_RULES:
+        chosen = stats.get("choices", {}).get(change["choice"], 0)
+        require(matches <= chosen <= stats.get("seen", 0) - n + matches,
+                "inconsistent event matches")
+    else:
+        require(n == stats.get("triggers", 0), "inconsistent trade exposures")
+        if row["followed"] and trial["arm"] == "control":
+            require(matches == 0, "control changed trade")
+    if row["followed"] and trial["arm"] == "candidate":
+        require(matches == n, "candidate not followed")
+
+
 def validate(row):
-    require(type(row) is dict and row.get("schema") in (LEGACY, SCHEMA),
+    require(type(row) is dict and row.get("schema") in (LEGACY, V2, SCHEMA),
             "wrong source or version")
     legacy = row["schema"] == LEGACY
     keys = ("schema", "run", "policy", "profit", "followed", "contexts")
-    fields(row, keys if legacy else keys + ("coverage",))
+    if not legacy:
+        keys += ("coverage",)
+    if row["schema"] == SCHEMA:
+        keys += ("experiment",)
+    fields(row, keys)
     require(type(row["run"]) is str and len(row["run"]) == 32, "invalid run id")
     uid = UUID(hex=row["run"])
     require(uid.version == 4 and uid.hex == row["run"], "expected random run id")
@@ -74,10 +106,17 @@ def validate(row):
             integer(stats[name], 0, stats["seen"])
         counters = stats["improved"] + stats["retained"] + stats["walked"]
         require(counters <= stats["seen"], "too many counters")
-        if row["followed"]:
-            expected = stats["triggers"] if row["policy"] == TRIAL else 0
-            require(counters == expected, "inconsistent trial counts")
         integer(stats["delta"], -2 * LIMIT * stats["seen"], 2 * LIMIT * stats["seen"])
+    if row["schema"] == SCHEMA:
+        validate_experiment(row)
+    if row["followed"]:
+        trial = row.get("experiment")
+        for kind, stats in contexts.items():
+            counter = row["policy"] == TRIAL
+            if trial and trial["arm"] == "candidate" and trial["rule"]["kind"] == kind:
+                counter = trial["rule"]["choice"] == "haggle"
+            counters = stats["improved"] + stats["retained"] + stats["walked"]
+            require(counters == (stats["triggers"] if counter else 0), "inconsistent trial counts")
     if not legacy:
         coverage = row["coverage"]
         fields(coverage, ("attested", "opening", "early_trades", "late_trades"))
@@ -91,9 +130,10 @@ def validate(row):
                 "trade counts do not match coverage")
 
 
-def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA):
+def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA, assignment=None):
     contexts = {}
     followed = True
+    trial = dict(assignment, exposures=0, matches=0) if assignment else None
     coverage = dict(attested=attested, opening=False, early_trades=0, late_trades=0)
     for index, entry in enumerate(entries):
         kind = entry["before"]["kind"]
@@ -105,19 +145,31 @@ def summarize(run, policy, profit, entries, *, attested=False, schema=SCHEMA):
         stats = contexts.setdefault(kind, dict(seen=0, triggers=0, improved=0,
                                                retained=0, walked=0, delta=0))
         stats["seen"] += 1
-        if kind in REVIEW and schema == SCHEMA:
+        if kind in REVIEW and schema != LEGACY:
             counts = stats.setdefault("choices", {})
             choice = entry["after"]["choice"]
             counts[choice] = counts.get(choice, 0) + 1
         stats["triggers"] += int(entry["advice"]["trigger"])
+        if trial and kind == trial["rule"]["kind"]:
+            target = trial["rule"]["choice"]
+            if kind in REVIEW:
+                exposed = event_exposed(entry["before"], target)
+            else:
+                exposed = entry["advice"]["trigger"]
+            if exposed:
+                trial["exposures"] += 1
+                actual = entry["after"].get("choice", entry["after"]["action"])
+                trial["matches"] += int(actual == target)
         stats["delta"] += entry["effect"]["delta_profit"]
         followed &= entry["effect"]["followed"]
         if entry["after"]["action"] == "haggle":
             stats[entry["after"]["outcome"]] += 1
     row = dict(schema=schema, run=run, policy=policy, profit=profit,
                followed=followed, contexts=contexts)
-    if schema == SCHEMA:
+    if schema != LEGACY:
         row["coverage"] = coverage
+    if schema == SCHEMA:
+        row["experiment"] = trial
     validate(row)
     return row
 
@@ -161,6 +213,8 @@ def publish(folder, row):
 
 
 def was_exposed(row):
+    if row.get("experiment"):
+        return row["experiment"]["exposures"] > 0
     return any(s["triggers"] for s in row["contexts"].values())
 
 
@@ -177,27 +231,101 @@ def metrics(rows):
     }
 
 
-def evaluate(arms, groups):
+def evaluate(arms, groups, pair=POLICIES):
+    incumbent, candidate = pair
     if any(m["runs"] < MIN_RUNS or m["exposed_runs"] < MIN_EXPOSED
            for m in arms.values()):
-        return BASE, "collect: insufficient runs or actual exposure"
-    a, b = arms[BASE], arms[TRIAL]
-    if b["hits"] * a["runs"] < a["hits"] * b["runs"]:
-        return BASE, "keep direct: lower target hit rate"
-    if b["p10"] < a["p10"] - 10_000 or b["median"] < a["median"] - 5_000:
-        return BASE, "keep direct: downside guard"
-    if b["p90"] < a["p90"] + 5_000:
-        return BASE, "keep direct: insufficient upper-tail gain"
+        return incumbent, "collect: insufficient runs or actual exposure"
     # Split by random identifier, not score, date, file order or worker.
+    gains = []
     for bit in (0, 1):
         left, right = (metrics([r for r in groups[p] if was_exposed(r)
                                 and int(r["run"][-1], 16) % 2 == bit])
-                       for p in POLICIES)
+                       for p in pair)
         if min(left["exposed_runs"], right["exposed_runs"]) < 5:
-            return BASE, "collect: insufficient split coverage"
-        if right["p90"] <= left["p90"]:
-            return BASE, "keep direct: inconsistent upper-tail gain"
-    return TRIAL, "prefer counter: passed both splits and risk guards"
+            return incumbent, "collect: insufficient split coverage"
+        if incumbent == "control":
+            different = sum(r["experiment"]["matches"] < r["experiment"]["exposures"]
+                            for r in groups[incumbent] if int(r["run"][-1], 16) % 2 == bit)
+            if different < 5:
+                return incumbent, "collect: control rarely chose differently"
+        gains.append(right["p90"] - left["p90"])
+    a, b = arms[incumbent], arms[candidate]
+    if b["hits"] * a["runs"] < a["hits"] * b["runs"]:
+        return incumbent, "keep: lower target hit rate"
+    if b["p10"] < a["p10"] - 10_000 or b["median"] < a["median"] - 5_000:
+        return incumbent, "keep: downside guard"
+    if b["p90"] < a["p90"] + 5_000:
+        return incumbent, "keep: insufficient upper-tail gain"
+    if min(gains) <= 0:
+        return incumbent, "keep: inconsistent upper-tail gain"
+    return candidate, "prefer: passed both splits and risk guards"
+
+
+def propose(groups):
+    """One vote per unassigned run. Associations nominate, never promote."""
+    for policy, rows in groups.items():
+        for kind, codes in EVENT_RULES.items():
+            observations = []
+            for row in rows:
+                choices = row["contexts"].get(kind, {}).get("choices", {})
+                if len(choices) == 1:
+                    observations.append((next(iter(choices)), row["profit"]))
+            for code in codes:
+                same = [p for c, p in observations if c == code]
+                other = [p for c, p in observations if c != code]
+                if min(len(same), len(other)) >= 5 and median(same) >= median(other) + 5000:
+                    yield rule(policy, kind, code), same, other
+
+    # Isolate runs where negotiation was possible on just one side of the shop.
+    sides = ("buy", "sell")
+    samples = {k: {p: [] for p in POLICIES} for k in sides}
+    for policy, rows in groups.items():
+        for row in rows:
+            active = [k for k in sides if row["contexts"].get(k, {}).get("triggers")]
+            if len(active) == 1:
+                samples[active[0]][policy].append(row["profit"])
+    for kind, opposite in (sides, sides[::-1]):
+        for parent, alternative in (POLICIES, POLICIES[::-1]):
+            same, other = samples[kind][alternative], samples[kind][parent]
+            reverse = samples[opposite]
+            if (min(len(same), len(other), len(reverse[parent]), len(reverse[alternative])) >= 5
+                    and median(same) >= median(other) + 5000
+                    and median(reverse[parent]) > median(reverse[alternative])):
+                yield rule(parent, kind, "haggle" if parent == BASE else "accept"), same, other
+
+
+def discover(groups, experiments):
+    results = []
+    for change, same, other in propose(groups):
+        pair = ("control", "candidate")
+        samples = {arm: [r for r in experiments if r["experiment"]["rule"] == change
+                         and r["experiment"]["arm"] == arm] for arm in pair}
+        arms = {arm: metrics(rows) for arm, rows in samples.items()}
+        winner, reason = evaluate(arms, samples, pair)
+        status = "collect" if reason.startswith("collect:") else (
+            "promoted" if winner == "candidate" else "rejected")
+        results.append(dict(rule=change, status=status, reason=reason, arms=arms,
+                            seed=dict(support=len(same), comparison=len(other),
+                                      median_gap=median(same) - median(other))))
+    return results
+
+
+def assign_experiment(snapshot, policy):
+    rules = [r for r in snapshot["candidates"] if r["rule"]["policy"] == policy]
+    if not rules or secrets.randbelow(5) == 0:
+        return None  # Preserve a clean stream for discovery and bargaining comparisons.
+    preferred = [r for r in rules if r["status"] == "promoted"]
+    pending = [r for r in rules if r["status"] == "collect"]
+    if preferred and (not pending or secrets.randbelow(5) != 0):
+        change = secrets.choice(preferred)
+        odds = 5
+    elif pending:
+        change = secrets.choice(pending)
+        odds = 2
+    else:
+        return None
+    return dict(rule=change["rule"], arm="candidate" if secrets.randbelow(odds) else "control")
 
 
 def aggregate(rows):
@@ -208,7 +336,8 @@ def aggregate(rows):
         require(previous == row, "conflicting results for one run")
     ordered = [unique[key] for key in sorted(unique)]
     eligible = [r for r in ordered if evidence(r) == "eligible"]
-    groups = {p: [r for r in eligible if r["policy"] == p]
+    experiments = [r for r in eligible if r.get("experiment")]
+    groups = {p: [r for r in eligible if r["policy"] == p and not r.get("experiment")]
               for p in POLICIES}
     counts = Counter(map(evidence, ordered))
     arms = {p: metrics(group) for p, group in groups.items()}
@@ -228,6 +357,8 @@ def aggregate(rows):
                     contexts[kind][policy]["choices"] = dict(choices)
     return {
         "schema": SCHEMA,
+        "candidates": discover(groups, experiments),
+        "experiment_runs": len(experiments),
         "evidence": {key: counts[key] for key in ("eligible", "partial", "legacy", "deviation")},
         "revision": hashlib.sha256(encode(ordered).encode()).hexdigest()[:16],
         "completed": len(ordered), "deviations": sum(not r["followed"] for r in ordered),

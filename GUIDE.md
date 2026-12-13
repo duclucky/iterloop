@@ -28,7 +28,9 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
 
 1. Kiểm tra `python3 -m iterloop status`. Khi đủ điều kiện và đã xác nhận ván
    xếp hạng mới, chạy `python3 -m iterloop start --authorized-ranked` đúng một lần.
-   Giữ mã `run`. Đọc `policy`, `reason` và số mẫu từng nhánh; không đổi giữa ván.
+   Giữ mã `run`. Đọc `policy`, `board.reason`, `board.assignment`; không đổi giữa ván.
+   `null` là ván không thử quy tắc mới. `control` giữ cách cũ, `candidate`
+   thử đúng một thay đổi. Không tự áp dụng đề xuất khác trong `board.candidates`.
    Nếu chứng kiến mở cửa D0 hoặc D1, ghi bước `opening` trước tiên theo mục sự
    kiện. Nếu tham gia muộn hoặc thiếu số liệu, không dựng lại bước mở đầu.
 2. Gửi một JSON vào `python3 -m iterloop advise` **trước** mỗi quyết định:
@@ -84,10 +86,17 @@ không bỏ số 0 có nghĩa, không tự điền số thiếu.
 
 ## Khi gặp sự kiện
 
-Gửi `advise` với đúng 5 trường như
+Gửi `advise` với 5 trường như
 `{"day":54,"cash":70500,"stock":4,"profit":490,"kind":"auction"}`.
-`review` **không** phải tên nút. Tự so sánh các phương án hiện trên màn hình;
-giữ cùng cách xử lý giữa hai nhánh. Ghi **lựa chọn thực tế** bằng mã `choice`
+Trừ `opening` và `other`, có thể thêm `"feasible":["auction","hold"]` (ví dụ
+đấu giá). Liệt kê các lựa chọn thực sự khả thi sau khi kiểm tra nút, tiền,
+phí, tồn kho và thời hạn, dùng cùng tiêu chí cho cả hai nhánh. Nếu không
+chắc, bỏ trường này và tự kiểm tra. Không suy ra lựa chọn từ ví dụ.
+
+`review` **không** phải tên nút. Chỉ khi có ít nhất hai lựa chọn khả thi gồm
+phương án đang thử, nhánh thử mới đưa `suggested_choice`. Vẫn phải kiểm tra
+trên màn hình trước khi chọn. Không có gợi ý thì tự so sánh như bình thường.
+Nếu chọn khác gợi ý, ván không được dùng để đánh giá. Ghi **lựa chọn thực tế** bằng mã `choice`
 trong `choice_codes` và ba số sau bước khi biết chắc kết quả tức thì. Ví dụ giữ
 thẻ thay vì đấu giá:
 
@@ -111,6 +120,21 @@ lợi nhuận tương lai cho bước này.
 | authentication | Kể cả mất phí khi trượt, có đủ vốn mua khi đạt? |
 | loan | Xác suất trả × tiền thu có vượt tiền cho vay và chi phí giữ vốn? |
 | other | Đọc lại luật; không rõ thì dừng. |
+
+Mã cho `feasible`: delivery: `accept/decline`; auction: `auction/hold`;
+tip: `buy/pass`; investor: `small/big/decline`; staff: `buyers/sellers/decline`;
+booth: `large/small/decline`; loan: `lend/decline`; authentication:
+`verify/buy_unchecked/pass`. Mỗi mã là một phần tử riêng.
+
+## Đọc kết quả học
+
+`python3 -m iterloop board` hiển thị `seed` (dữ liệu gợi ý) và `arms`
+(kết quả thử riêng) trong từng phần tử `candidates`. Ví dụ, ván giữ thẻ có
+trung vị cao hơn chưa chứng minh giữ thẻ tốt hơn. Công cụ cần ít nhất 30 ván
+đủ điều kiện mỗi nhánh, có tình huống cần thử trong ít nhất 15 ván mỗi nhánh,
+và qua kiểm tra rủi ro, tỷ lệ đạt mục tiêu và hai nửa mẫu độc lập theo mã ván.
+`collect`: chưa đủ; `promoted`: tăng tỷ lệ dùng; `rejected`: ngừng phân bổ.
+Không tự chơi thêm để đủ mẫu.
 
 ## Khôi phục
 

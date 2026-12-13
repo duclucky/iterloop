@@ -10,6 +10,28 @@ from . import board, journal
 from .policy import BASE, TRIAL, recommend, verify
 
 
+def discovery_demo():
+    history = {BASE: [], TRIAL: []}
+    for code, score in (("auction", 10000), ("hold", 17000)):
+        for _ in range(5):
+            history[BASE].append({"profit": score, "contexts": {"auction": {"choices": {code: 1}}}})
+    proposal, = board.discover(history, [])
+    change = proposal["rule"]
+    experiments = []
+    for arm, score in (("control", 12000), ("candidate", 20000)):
+        for _ in range(40):
+            experiments.append(dict(run=str(len(experiments)), profit=score,
+                                    experiment=dict(rule=change, arm=arm, exposures=1,
+                                                    matches=int(arm == "candidate"))))
+    tested, = board.discover(history, experiments)
+    state = dict(day=90, kind="auction", cash=50000, stock=3, profit=500,
+                 feasible=["auction", "hold"])
+    snapshot = board.aggregate([])
+    snapshot["assignment"] = dict(rule=change, arm="candidate")
+    return {"proposal": proposal, "after_independent_examples": tested,
+            "candidate_advice": recommend(state, BASE, snapshot)}
+
+
 def demo():
     state = {"day": 12, "cash": 80000, "stock": 3, "profit": 0,
              "kind": "buy", "quote": 9500, "reference": 10000,
@@ -28,7 +50,7 @@ def demo():
     winner, reason = board.evaluate(stats, groups)
     return {"source": "synthetic only; no ranked results or disk writes",
             "example": state, "cold_start": choice, "observed": effect,
-            "illustrative_arms": stats, "selector": reason,
+            "illustrative_arms": stats, "selector": reason, "discovery": discovery_demo(),
             "later_action": recommend(state, winner, empty)["action"]}
 
 

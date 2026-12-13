@@ -19,7 +19,10 @@ Only after a fresh explicit request to play, and if permitted by the organizer:
 3. Before each choice, inspect visible state. Ask for advice, compare the enabled
    alternatives, recheck the same offer, act at most once via the normal UI, verify
    the result, then record it. For manual events include the actual `choice`
-   from `choice_codes`; never enter free text. Never execute a shadow action.
+   from `choice_codes`; never enter free text. Use the same criteria to list
+   verified `feasible` options in both arms. Follow only the pinned advice,
+   never a proposal from the board. A `suggested_choice` still requires a UI
+   check. Record deviations truthfully. Never execute a shadow action.
    The adviser cannot click, authenticate, check permission or verify the screen.
 4. On interruption check `status` first. Pending does **not** mean unclicked. Reconcile
    against visible history; never retry a click by guessing. Leave uncertain records
